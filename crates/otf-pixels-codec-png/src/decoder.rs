@@ -147,8 +147,10 @@ pub struct PngDecoder<S: Source> {
     orientation: Orientation,
     /// The `eXIf` block, if it fit in [`EXIF_PREFIX`].
     exif: Option<Vec<u8>>,
-    /// The `iCCP` profile, decompressed.
+    /// The `iCCP` profile, decompressed; dropped when `cICP` is present.
     icc: Option<Vec<u8>>,
+    /// The `cICP` colour encoding (PNG third edition, §11.3.2.6).
+    cicp: Option<otf_pixels_core::ColourEncoding>,
     /// The XMP packet from an `iTXt` chunk.
     xmp: Option<Vec<u8>>,
     /// Density, background, text and the rest of what the header says.
@@ -222,6 +224,7 @@ impl<S: Source> PngDecoder<S> {
         let mut orientation = None;
         let mut exif: Option<Vec<u8>> = None;
         let mut icc = None;
+        let mut cicp = None;
         let mut xmp = None;
         let mut info = SourceInfo::default();
         let mut background_index = None;
@@ -279,6 +282,20 @@ impl<S: Source> PngDecoder<S> {
                     // dropped.
                     if filled <= MAX_ICC {
                         icc = icc.or_else(|| parse_iccp(&data));
+                    }
+                }
+                b"cICP" => {
+                    let data = read_capped(&mut chunks, 4)?;
+                    // Matrix 0 (RGB) is the only one PNG allows; a chunk
+                    // that is malformed or names unknown primaries is
+                    // ignored, as metadata is.
+                    if let [primaries, transfer, 0, _] = data[..] {
+                        cicp = cicp.or_else(|| {
+                            otf_pixels_core::ColourEncoding::from_cicp(
+                                u16::from(primaries),
+                                u16::from(transfer),
+                            )
+                        });
                     }
                 }
                 kind @ (b"tEXt" | b"zTXt" | b"iTXt") => {
@@ -374,7 +391,9 @@ impl<S: Source> PngDecoder<S> {
                 transparency,
             }),
             orientation: orientation.unwrap_or_default(),
-            icc,
+            // §11.3.2.6: with `cICP` present, `iCCP` is to be ignored.
+            icc: if cicp.is_some() { None } else { icc },
+            cicp,
             exif,
             xmp,
             info,
@@ -1146,6 +1165,11 @@ impl<S: Source + std::fmt::Debug> Decoder for PngDecoder<S> {
     /// From an `iCCP` chunk before the image data.
     fn icc_profile(&self) -> Option<&[u8]> {
         self.icc.as_deref()
+    }
+
+    /// From a `cICP` chunk before the image data.
+    fn colour_encoding(&self) -> Option<otf_pixels_core::ColourEncoding> {
+        self.cicp
     }
 
     /// The `eXIf` block, unless it was larger than 64 KiB.

@@ -126,8 +126,10 @@ unconverted. A colour space stated without a profile, AVIF's CICP code
 points (`nclx`, else the AV1 sequence header) and JPEG XL's colour
 encoding, converts the same way (`Image::to_srgb` uses it when no profile
 is set): any RGB primaries with sRGB, linear, gamma or BT.709 curves. HDR
-curves (PQ, HLG) need tone mapping and are left unconverted. PNG's
-`cICP`, `cHRM` and `gAMA` are not read.
+curves (PQ, HLG) need tone mapping and are left unconverted. PNG's `cICP`
+is read too, and overrides its `iCCP` as the PNG third edition requires;
+`cHRM` and `gAMA` are not read (as in sharp: old files often pair a 1/2.2
+gamma with sRGB's chromaticities, and converting them would shift colours).
 `Image::colour_space()` reports the pixels' space (sRGB, Display P3,
 Rec.2020, Adobe RGB or other) and `SourceMetadata::colour_space` the
 file's, from the profile or stated encoding.
