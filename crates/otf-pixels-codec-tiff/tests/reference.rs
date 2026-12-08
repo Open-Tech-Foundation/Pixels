@@ -380,7 +380,7 @@ fn every_truncation_of_every_fixture_is_an_error_never_a_panic() {
 fn single_byte_corruption_never_panics() {
     // `tiled_none` rather than `tiled_deflate`: corrupting a deflate stream
     // spends the whole test inside inflate, whose robustness is already
-    // fuzzed directly in `otf-pixels-compress`. What is being tested here is
+    // fuzzed directly in `otf-compress`. What is being tested here is
     // TIFF's own tile and directory handling under corruption.
     for name in ["rgb_lzw", "tiled_none", "palette"] {
         let original = read_fixture(name);

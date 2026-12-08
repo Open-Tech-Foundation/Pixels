@@ -28,8 +28,9 @@ use otf_pixels_core::{
 };
 
 use crate::format::{ColorType, Filter, SIGNATURE, apply_filter, write_chunk};
-use otf_pixels_compress::{Level, build_palette, build_palette_rgba, quantize_with, zlib_compress};
+use otf_compress::{Level, zlib_compress};
 use otf_pixels_core::{ChannelLayout, SampleKind};
+use otf_pixels_ops::{build_palette, build_palette_rgba, quantize_with};
 
 /// Encodes a PNG stream.
 #[derive(Debug)]

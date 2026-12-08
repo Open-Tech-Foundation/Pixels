@@ -1,6 +1,6 @@
 # ADR-0012: Extract `otf-pixels-compress`
 
-Status: Accepted · 2026-07-21
+Status: Superseded by [ADR-0022](0022-use-otf-compress.md) · 2026-07-21
 
 ## Context
 ADR-0010 put inflate and deflate in `otf-pixels-codec-png` and named the

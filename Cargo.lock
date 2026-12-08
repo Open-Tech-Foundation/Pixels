@@ -85,6 +85,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "otf-compress"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
+
+[[package]]
 name = "otf-pixels"
 version = "0.6.0"
 dependencies = [
@@ -113,8 +119,9 @@ dependencies = [
 name = "otf-pixels-codec-gif"
 version = "0.6.0"
 dependencies = [
- "otf-pixels-compress",
+ "otf-compress",
  "otf-pixels-core",
+ "otf-pixels-ops",
 ]
 
 [[package]]
@@ -135,8 +142,9 @@ dependencies = [
 name = "otf-pixels-codec-png"
 version = "0.6.0"
 dependencies = [
- "otf-pixels-compress",
+ "otf-compress",
  "otf-pixels-core",
+ "otf-pixels-ops",
 ]
 
 [[package]]
@@ -150,7 +158,7 @@ dependencies = [
 name = "otf-pixels-codec-tiff"
 version = "0.6.0"
 dependencies = [
- "otf-pixels-compress",
+ "otf-compress",
  "otf-pixels-core",
 ]
 
@@ -160,10 +168,6 @@ version = "0.6.0"
 dependencies = [
  "otf-pixels-core",
 ]
-
-[[package]]
-name = "otf-pixels-compress"
-version = "0.6.0"
 
 [[package]]
 name = "otf-pixels-core"

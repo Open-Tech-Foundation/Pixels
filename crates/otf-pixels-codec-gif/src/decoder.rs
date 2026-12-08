@@ -21,7 +21,7 @@
 //! bounded by the image, not by the number of frames, and an animation of a
 //! thousand frames costs the same as one.
 
-use otf_pixels_compress::LzwDecoder;
+use otf_compress::LzwDecoder;
 use otf_pixels_core::{
     Animation, Background, Codec, Comment, DecodeCapability, Decoder, Format, FrameInfo,
     ImageDescriptor as CoreDescriptor, Limits, PixelFormat, PixelsError, Result, Source,

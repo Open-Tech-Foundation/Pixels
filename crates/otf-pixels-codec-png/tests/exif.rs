@@ -10,8 +10,8 @@
     reason = "tests operate on known-good values and assert shapes directly"
 )]
 
+use otf_compress::Crc32;
 use otf_pixels_codec_png::PngDecoder;
-use otf_pixels_compress::Crc32;
 use otf_pixels_core::{Decoder, ErrorCode, Limits, Orientation, PixelFormat};
 
 fn pngsuite(name: &str) -> Vec<u8> {

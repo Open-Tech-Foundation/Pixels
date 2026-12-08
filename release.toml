@@ -64,11 +64,6 @@ otf-pixels-codec-webp = [
     "**/tests/**",
     "**/benches/**",
 ]
-otf-pixels-compress = [
-    "**/*.md",
-    "**/tests/**",
-    "**/benches/**",
-]
 
 [[package]]
 name = "otf-pixels"
@@ -150,15 +145,6 @@ matrix = false
 command = ""
 artifacts = ""
 manifest = "crates/otf-pixels-codec-webp/Cargo.toml"
-
-[[package]]
-name = "otf-pixels-compress"
-adapter = "crates.io"
-mode = "publish"
-matrix = false
-command = ""
-artifacts = ""
-manifest = "crates/otf-pixels-compress/Cargo.toml"
 
 [[package]]
 name = "otf-pixels-core"

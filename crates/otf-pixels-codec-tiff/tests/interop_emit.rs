@@ -15,8 +15,8 @@
     reason = "tests operate on known-good values and assert shapes directly"
 )]
 
+use otf_compress::Level;
 use otf_pixels_codec_tiff::{TiffEncoder, TiffLayout};
-use otf_pixels_compress::Level;
 use otf_pixels_core::{Encoder, ImageDescriptor, PixelFormat};
 
 #[test]

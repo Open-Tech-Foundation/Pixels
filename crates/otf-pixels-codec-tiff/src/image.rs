@@ -6,7 +6,7 @@
 //!
 //! [`Directory`]: crate::Directory
 
-use otf_pixels_compress::{LzwDecoder, inflate_to, zlib_decompress};
+use otf_compress::{LzwDecoder, inflate_to, zlib_decompress};
 use otf_pixels_core::{
     ImageDescriptor, Limits, Orientation, PixelFormat, PixelsError, Region, Result, SampleKind,
 };

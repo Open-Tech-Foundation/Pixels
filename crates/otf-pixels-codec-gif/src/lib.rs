@@ -26,12 +26,12 @@ mod format;
 pub use decoder::{Frame, GifCodec, GifDecoder, probe};
 pub use encoder::GifEncoder;
 pub use format::{Disposal, GraphicControl, ImageDescriptor, Screen};
-pub use otf_pixels_compress::{Dither, Palette, build_palette, quantize};
+pub use otf_pixels_ops::{Dither, Palette, build_palette, quantize};
 
 /// Translate a compression failure into this crate's error type.
 ///
 /// `otf-pixels-compress` deliberately does not depend on `otf-pixels-core`
 /// (ADR-0012), so the mapping lives here, where the format context is known.
-pub(crate) fn compress_error(error: otf_pixels_compress::Error) -> otf_pixels_core::PixelsError {
+pub(crate) fn compress_error(error: otf_compress::Error) -> otf_pixels_core::PixelsError {
     otf_pixels_core::PixelsError::malformed("gif", error.detail().to_owned())
 }

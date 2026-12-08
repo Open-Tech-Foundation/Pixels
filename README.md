@@ -146,7 +146,7 @@ covers limits, errors and fixed-size pools.
 | [`otf-pixels`](https://crates.io/crates/otf-pixels) | **Start here.** The chainable `Image` API over everything below |
 | [`otf-pixels-core`](https://crates.io/crates/otf-pixels-core) | Op graph, tiles, scheduler, and the codec and op traits |
 | [`otf-pixels-ops`](https://crates.io/crates/otf-pixels-ops) | Resize, rotate, colour, filters, compositing |
-| [`otf-pixels-compress`](https://crates.io/crates/otf-pixels-compress) | DEFLATE, zlib, LZW and checksums |
+| [`otf-compress`](https://crates.io/crates/otf-compress) | DEFLATE, zlib, LZW and checksums (a separate project, shared with otf-pdf and others) |
 | `otf-pixels-codec-*` | One crate per format: [`png`](https://crates.io/crates/otf-pixels-codec-png), [`jpeg`](https://crates.io/crates/otf-pixels-codec-jpeg), [`webp`](https://crates.io/crates/otf-pixels-codec-webp), [`avif`](https://crates.io/crates/otf-pixels-codec-avif), [`jxl`](https://crates.io/crates/otf-pixels-codec-jxl), [`gif`](https://crates.io/crates/otf-pixels-codec-gif), [`tiff`](https://crates.io/crates/otf-pixels-codec-tiff), [`raw`](https://crates.io/crates/otf-pixels-codec-raw) |
 
 ## Design

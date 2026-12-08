@@ -31,7 +31,7 @@ use crate::format::{
     ChunkReader, ChunkStream, ColorType, Filter, Header, SIGNATURE, adam7_pass_size,
     adam7_position, unfilter,
 };
-use otf_pixels_compress::{ZlibStream, zlib_decompress};
+use otf_compress::{ZlibStream, zlib_decompress};
 
 /// The specification's cap on a `PLTE` chunk: 256 entries of three bytes.
 const MAX_PLTE: usize = 256 * 3;

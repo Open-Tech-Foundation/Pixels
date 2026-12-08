@@ -32,8 +32,8 @@ pub use image::{Compression, Layout, Photometric, TiffImage};
 
 /// Translate a compression failure into this crate's error type.
 ///
-/// `otf-pixels-compress` deliberately does not depend on `otf-pixels-core`
-/// (ADR-0012), so the mapping lives here, where the format context is known.
-pub(crate) fn compress_error(error: otf_pixels_compress::Error) -> otf_pixels_core::PixelsError {
+/// `otf-compress` does not depend on `otf-pixels-core`, so the mapping lives
+/// here, where the format context is known.
+pub(crate) fn compress_error(error: otf_compress::Error) -> otf_pixels_core::PixelsError {
     otf_pixels_core::PixelsError::malformed("tiff", error.detail().to_owned())
 }

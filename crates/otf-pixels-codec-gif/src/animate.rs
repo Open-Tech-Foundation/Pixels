@@ -34,8 +34,9 @@
 //! that the animation's running total is, rather than each frame on its
 //! own: 33 ms frames come out as 3, 4, 3 centiseconds, not 3, 3, 3.
 
-use otf_pixels_compress::{LzwEncoder, Palette, build_palette};
+use otf_compress::LzwEncoder;
 use otf_pixels_core::{ImageDescriptor, PixelFormat, PixelsError, Result, Sink};
+use otf_pixels_ops::{Palette, build_palette};
 
 use crate::format::{SIGNATURE_89A, label, write_sub_blocks};
 

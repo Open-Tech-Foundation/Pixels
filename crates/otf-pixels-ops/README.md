@@ -58,7 +58,7 @@ fn thumbnail(image: &Image) -> Result<Image> {
 | [`otf-pixels`](https://crates.io/crates/otf-pixels) | The chainable `Image` API most users want |
 | [`otf-pixels-core`](https://crates.io/crates/otf-pixels-core) | Graph, tiles, scheduler, codec and op traits |
 | [`otf-pixels-ops`](https://crates.io/crates/otf-pixels-ops) | Image operations |
-| [`otf-pixels-compress`](https://crates.io/crates/otf-pixels-compress) | DEFLATE, zlib, LZW, checksums |
+| [`otf-compress`](https://crates.io/crates/otf-compress) | DEFLATE, zlib, LZW, checksums (separate project) |
 | `otf-pixels-codec-*` | One crate per format |
 
 ## License

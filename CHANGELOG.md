@@ -47,6 +47,15 @@ versioning: [SemVer](https://semver.org/).
   Checked against the official `thumbhash` package's output.
 
 ### Changed
+- PNG, GIF and TIFF use `otf-compress` (0.3) for deflate, zlib, LZW and
+  checksums; `otf-pixels-compress` is removed and no longer published
+  (ADR-0022). This drops about 3,600 duplicated lines from builds that use
+  both, such as ES-Runtime. Palette quantization (`build_palette`,
+  `quantize`, ...) moved to `otf-pixels-ops`, and is still re-exported by
+  the GIF codec. PNG and TIFF output changes: the shared encoder compresses
+  better (a 2.8 MP photo as PNG: 20% faster, 22% smaller; TIFF deflate 9%
+  smaller), with decoding unchanged. The PNG codec's re-exported
+  compression types are now `otf-compress`'s.
 - `Image::blur` is a separable Gaussian (`GaussianBlur`): a row pass and a
   column pass instead of a full 2D kernel. About 60× faster at sigma 10
   (2000×1500 RGB: 4.6 s → 77 ms in release), closer to the exact blur, and

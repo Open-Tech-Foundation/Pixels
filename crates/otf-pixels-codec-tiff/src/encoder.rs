@@ -19,7 +19,7 @@
 //! peak memory is one strip. Tiled output buffers rows until a full band of
 //! tiles is available, which is one tile height rather than the image.
 
-use otf_pixels_compress::{Level, zlib_compress};
+use otf_compress::{Level, zlib_compress};
 use otf_pixels_core::{
     Density, EncodeOptions, Encoder, ImageDescriptor, PixelFormat, PixelsError, ResolutionUnit,
     Result, Sink,

@@ -13,13 +13,13 @@
 //! formats that leave no choice, and it is a property of palette quantization
 //! rather than of this implementation.
 
-use otf_pixels_compress::LzwEncoder;
+use otf_compress::LzwEncoder;
 use otf_pixels_core::{
     EncodeOptions, Encoder, ImageDescriptor, PixelFormat, PixelsError, Result, Sink,
 };
 
 use crate::format::{SIGNATURE_89A, label, write_sub_blocks};
-use otf_pixels_compress::{build_palette, quantize_with};
+use otf_pixels_ops::{build_palette, quantize_with};
 
 /// Encodes a GIF: a still, or an animation after
 /// [`Encoder::set_animation`].

@@ -23,7 +23,7 @@ than silent divergence — this replaces the previous DECISIONS.md practice.
 | [0009](0009-scheduler-inserted-materialization.md) | Scheduler-inserted materialization at order-incompatible seams | Accepted |
 | [0010](0010-own-inflate-and-deflate.md) | Own inflate and deflate | Accepted |
 | [0011](0011-autovectorization-and-fixed-point.md) | SIMD by autovectorization; fixed-point arithmetic at 8 bits | Accepted |
-| [0012](0012-extract-compression-crate.md) | Extract `otf-pixels-compress` | Accepted |
+| [0012](0012-extract-compression-crate.md) | Extract `otf-pixels-compress` | Superseded by 0022 |
 | [0013](0013-own-avif.md) | Own AVIF, container and AV1 bitstream both | Accepted |
 | [0014](0014-own-webp.md) | Own WebP, lossy and lossless, decode and encode | Accepted |
 | [0015](0015-icc-to-srgb.md) | ICC profiles: preserve always, convert matrix/TRC to sRGB | Accepted |
@@ -33,6 +33,7 @@ than silent divergence — this replaces the previous DECISIONS.md practice.
 | [0019](0019-own-jpeg-xl.md) | Own JPEG XL, encoder first | Accepted |
 | [0020](0020-animation-as-per-frame-replay.md) | Animation as a per-frame replay of one graph | Accepted |
 | [0021](0021-cooperative-cancellation.md) | Cooperative cancellation through one `Cancel` | Accepted |
+| [0022](0022-use-otf-compress.md) | Use `otf-compress` instead of `otf-pixels-compress` | Accepted |
 
 Deferred (no ADR yet, decide when reached): tile cache eviction policy
 details, fusion pass design, error taxonomy granularity.

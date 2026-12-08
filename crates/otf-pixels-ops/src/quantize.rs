@@ -6,7 +6,8 @@
 //! stable.
 //!
 //! GIF and palette PNG share it, which is why it lives here rather than in
-//! either codec. GIF quantizes RGB ([`build_palette`], [`quantize`]); PNG
+//! either codec (it moved from `otf-pixels-compress`, which is gone: it is
+//! not compression). GIF quantizes RGB ([`build_palette`], [`quantize`]); PNG
 //! quantizes RGBA too ([`build_palette_rgba`], [`quantize_with`]), since its
 //! palette carries an alpha per entry. The RGBA form is the same algorithm
 //! over four channels, and RGB is the three-channel instance of it.

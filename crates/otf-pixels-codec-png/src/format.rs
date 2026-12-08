@@ -6,7 +6,7 @@
 
 use otf_pixels_core::{ImageDescriptor, Limits, PixelFormat, PixelsError, Result, Source};
 
-use otf_pixels_compress::Crc32;
+use otf_compress::Crc32;
 
 /// The eight-byte PNG signature (§5.2).
 ///

@@ -16,7 +16,8 @@ keywords.workspace = true
 
 [dependencies]
 otf-pixels-core.workspace = true
-otf-pixels-compress.workspace = true
+otf-compress.workspace = true
+otf-pixels-ops.workspace = true
 
 [lints]
 workspace = true
