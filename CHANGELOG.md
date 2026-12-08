@@ -6,6 +6,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- ThumbHash placeholders: `Image::thumbhash()` hashes a pipeline's result
+  (scaled to fit 100×100, first frame of an animation) to about 25 bytes;
+  `Image::from_thumbhash` decodes one to its 32-pixel RGBA placeholder, and
+  `Image::thumbhash_aspect_ratio` reads the ratio from the header alone.
+  Checked against the official `thumbhash` package's output.
+
 ### Changed
 - `Image::blur` is a separable Gaussian (`GaussianBlur`): a row pass and a
   column pass instead of a full 2D kernel. About 60× faster at sigma 10

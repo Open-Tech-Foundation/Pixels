@@ -34,6 +34,10 @@ implementation detail and may change without notice.
   block or chunk is reported as absent. EXIF and XMP are written only when
   an output keeps them, density when set or kept; see EMBEDDING.md for
   where each format puts them. PNG text after the image data is not read.
+- Placeholders: `Image::thumbhash()` returns a ThumbHash (about 25 bytes,
+  matching the reference implementation's) of the result scaled to fit
+  100×100; `Image::from_thumbhash` decodes one to an RGBA8 image whose
+  longer side is 32 pixels. BlurHash is not provided.
 - Animation (GIF, WebP, JPEG XL): opened plainly, the **first frame** is the
   image, as sharp does by default, and `Image::animation` reports what the
   file holds (frame count, loop count, per-frame durations). With

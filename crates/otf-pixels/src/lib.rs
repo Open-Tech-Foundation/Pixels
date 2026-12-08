@@ -131,6 +131,7 @@ use otf_pixels_core::{BufferSource, Op, Prefixed, Producer, TileBuf};
 use std::sync::Arc;
 
 mod metadata;
+mod thumbhash;
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
 
 pub use otf_pixels_core::{
@@ -1773,6 +1774,59 @@ impl Image {
             .output(Format::Raw, EncodeOptions::default())
             .bytes()?;
         Ok(Stats::of(&descriptor, &pixels))
+    }
+
+    /// A [ThumbHash](https://evanw.github.io/thumbhash/) of this pipeline's
+    /// result: about 25 bytes holding its colours, alpha and approximate
+    /// aspect ratio, to show as a blurred placeholder while the real image
+    /// loads. A terminal: it runs the pipeline, scaled to fit 100×100 first
+    /// (the reference encoder's limit). An animation hashes its first frame.
+    /// Matches the reference implementation's hash for the same pixels,
+    /// except that a term which is zero in exact arithmetic may differ by
+    /// one level where `cos` rounds its last bit differently.
+    ///
+    /// # Errors
+    ///
+    /// As [`Output::bytes`].
+    pub fn thumbhash(&self) -> Result<Vec<u8>> {
+        let mut image = self.clone().first_frame().to_srgb();
+        let descriptor = image.descriptor()?;
+        if descriptor.width > thumbhash::MAX_SIDE || descriptor.height > thumbhash::MAX_SIDE {
+            image = image.thumbnail(thumbhash::MAX_SIDE, thumbhash::MAX_SIDE);
+        }
+        let image = image.to_pixel_format(PixelFormat::Rgba8);
+        let descriptor = image.descriptor()?;
+        let pixels = image
+            .output(Format::Raw, EncodeOptions::default())
+            .bytes()?;
+        thumbhash::encode(descriptor.width, descriptor.height, &pixels)
+    }
+
+    /// The placeholder a [ThumbHash](Image::thumbhash) describes: an RGBA8
+    /// image whose longer side is 32 pixels, in the hash's approximate
+    /// aspect ratio. Resize it to the real image's size to display it.
+    ///
+    /// # Errors
+    ///
+    /// [`PixelsError::Malformed`] if `hash` is shorter than its header
+    /// says, or its header is invalid.
+    pub fn from_thumbhash(hash: &[u8]) -> Result<Self> {
+        let (width, height, pixels) = thumbhash::decode(hash)?;
+        Self::from_raw(
+            ImageDescriptor::new(width, height, PixelFormat::Rgba8)?,
+            pixels,
+        )
+    }
+
+    /// The approximate aspect ratio (width over height) a
+    /// [ThumbHash](Image::thumbhash) records, without decoding it: enough to
+    /// reserve the placeholder's space in a layout.
+    ///
+    /// # Errors
+    ///
+    /// [`PixelsError::Malformed`] if `hash` is shorter than its header.
+    pub fn thumbhash_aspect_ratio(hash: &[u8]) -> Result<f64> {
+        thumbhash::aspect_ratio(hash)
     }
 
     /// Declare the ICC profile the pixels are in, or with `None` drop it and
