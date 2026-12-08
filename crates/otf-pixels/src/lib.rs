@@ -159,7 +159,10 @@ pub use otf_pixels_codec_png::{PngCodec, PngDecoder, PngEncoder};
 pub use otf_pixels_codec_gif::{GifCodec, GifDecoder, GifEncoder};
 
 #[cfg(feature = "jpeg")]
-pub use otf_pixels_codec_jpeg::{JpegCodec, JpegDecoder, JpegEncoder, Scale, Subsampling};
+pub use otf_pixels_codec_jpeg::{
+    AdobeTransform, JpegCodec, JpegColour, JpegDecoder, JpegEncoder, JpegHeader, Scale,
+    Subsampling, read_header as read_jpeg_header,
+};
 
 #[cfg(feature = "tiff")]
 pub use otf_pixels_codec_tiff::{TiffCodec, TiffDecoder, TiffEncoder, TiffLayout};

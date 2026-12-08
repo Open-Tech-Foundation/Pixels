@@ -4,7 +4,8 @@
 //! and encoded. Progressive JPEG is decoded too (ADR-0018): its scans fill a
 //! coefficient buffer that is then turned into pixels by the same path.
 //! Arithmetic coding, lossless, 12-bit and CMYK report
-//! [`PixelsError::Unsupported`].
+//! [`PixelsError::Unsupported`]. [`read_header`] still describes a CMYK or
+//! YCCK JPEG, for a container that embeds it unchanged.
 //!
 //! [`PixelsError::Unsupported`]: otf_pixels_core::PixelsError::Unsupported
 //!
@@ -30,6 +31,7 @@ mod encoder;
 mod entropy;
 mod fdct;
 mod format;
+mod header;
 mod huffman;
 mod idct;
 mod progressive;
@@ -38,5 +40,6 @@ mod tables;
 
 pub use decoder::{JpegCodec, JpegDecoder, probe};
 pub use encoder::{JpegEncoder, Subsampling};
-pub use format::{Component, Frame, SIGNATURE, Scan, ScanComponent};
+pub use format::{AdobeTransform, Component, Frame, SIGNATURE, Scan, ScanComponent};
+pub use header::{JpegColour, JpegHeader, read_header};
 pub use idct::Scale;

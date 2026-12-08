@@ -198,6 +198,7 @@ fn mutated_jpegs_never_panic() {
             let context = format!("{name} iteration {iteration}: {what}");
             let input = bytes.clone();
             if let Some(failure) = catch(&context, move || {
+                let _ = otf_pixels_codec_jpeg::read_header(&input);
                 let _ = decode_fully(&input);
             }) {
                 failures.push(failure);

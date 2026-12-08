@@ -7,6 +7,12 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `read_jpeg_header` (`otf_pixels_codec_jpeg::read_header`) reads a JPEG's
+  header without decoding it: size, precision, component count, progressive
+  or not, the Adobe APP14 marker and transform, the colour model (grey,
+  YCbCr, RGB, CMYK, YCCK) and whether CMYK is stored inverted. It describes
+  CMYK and YCCK JPEGs, whose pixels are still refused, so PDF can embed them
+  unchanged as `DCTDecode`. Requested by the PDF project.
 - ThumbHash placeholders: `Image::thumbhash()` hashes a pipeline's result
   (scaled to fit 100×100, first frame of an animation) to about 25 bytes;
   `Image::from_thumbhash` decodes one to its 32-pixel RGBA placeholder, and

@@ -34,6 +34,10 @@ implementation detail and may change without notice.
   block or chunk is reported as absent. EXIF and XMP are written only when
   an output keeps them, density when set or kept; see EMBEDDING.md for
   where each format puts them. PNG text after the image data is not read.
+- JPEG headers: `read_jpeg_header` describes a JPEG without decoding it,
+  CMYK and YCCK included (their pixels are `Unsupported`), with the Adobe
+  APP14 transform and whether CMYK is stored inverted, for containers that
+  embed JPEG data unchanged.
 - Placeholders: `Image::thumbhash()` returns a ThumbHash (about 25 bytes,
   matching the reference implementation's) of the result scaled to fit
   100×100; `Image::from_thumbhash` decodes one to an RGBA8 image whose
