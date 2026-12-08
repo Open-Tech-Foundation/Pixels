@@ -6,6 +6,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Clippy 1.100's `needless_range_loop` in the JPEG XL edge-preserving
+  filter, which failed CI.
+
 ### Changed
 - Docs: README operations table, ROADMAP and ARCHITECTURE cover the
   diff, hashes, ThumbHash, colour space, premultiply, JPEG header and

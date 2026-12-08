@@ -102,12 +102,12 @@ fn step(
             let mut sum = [src[0][y * w + x], src[1][y * w + x], src[2][y * w + x]];
             for &(kx, ky) in kernel {
                 let mut d = 0.0_f32;
-                for c in 0..3 {
+                for (c, &scale) in epf.channel_scale.iter().enumerate() {
                     let mut acc = 0.0;
                     for &(ix, iy) in dist {
                         acc += (at(c, xi + kx + ix, yi + ky + iy) - at(c, xi + ix, yi + iy)).abs();
                     }
-                    d += epf.channel_scale[c] * acc;
+                    d += scale * acc;
                 }
                 let weight = (1.0 + d * neg_inv_sigma).max(0.0);
                 sum_w += weight;
