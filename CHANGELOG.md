@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-08
+
 ### Added
 - Perceptual hashes: `Image::image_hash(HashAlgorithm)` gives a 64-bit
   aHash, dHash or pHash (the default) as Python's `imagehash` defines them,
