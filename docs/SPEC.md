@@ -40,6 +40,10 @@ implementation detail and may change without notice.
   embed JPEG data unchanged.
 - Image diff: `Image::diff(other, options)` is pixelmatch 8's comparison
   (same counts and diff image), on RGBA8 sRGB, for visual regression tests.
+- Renderer pixels: `Image::to_linear_premultiplied` and
+  `Image::from_linear_premultiplied` convert to and from 8-bit RGBA/BGRA
+  premultiplied in linear light (sRGB of linear × alpha; not sRGB × alpha),
+  the form otf-2d-engine samples and writes.
 - Placeholders: `Image::thumbhash()` returns a ThumbHash (about 25 bytes,
   matching the reference implementation's) of the result scaled to fit
   100×100; `Image::from_thumbhash` decodes one to an RGBA8 image whose

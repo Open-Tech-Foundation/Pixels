@@ -7,6 +7,13 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `Image::to_linear_premultiplied(order)` gives 8-bit pixels with alpha
+  premultiplied in linear light (each colour byte the sRGB encoding of
+  linear colour × alpha), in RGBA or BGRA, with width, height and stride:
+  what otf-2d-engine's `Rgba8Premul`/`Bgra8Premul` images take, lent without
+  a further copy. `Image::from_linear_premultiplied` reverses it, so a
+  render saves as ordinary straight-alpha pixels. Matches the engine's own
+  arithmetic on all 65,536 colour/alpha pairs. Requested by 2D-Engine.
 - `Image::diff` compares two images for visual regression tests: a port of
   pixelmatch 8 (OKLab HyAB distance, anti-aliasing detected and not
   counted), returning the mismatched count, an optional N×N window maximum

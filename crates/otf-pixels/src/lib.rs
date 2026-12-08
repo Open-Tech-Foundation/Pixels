@@ -132,9 +132,11 @@ use std::sync::Arc;
 
 mod diff;
 mod metadata;
+mod premultiply;
 mod thumbhash;
 pub use diff::{DiffOptions, ImageDiff};
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
+pub use premultiply::{ChannelOrder, PremultipliedPixels};
 
 pub use otf_pixels_core::{
     AccessPattern, Animation, Background, Cancel, ChannelLayout, ChromaSubsampling, Codec,
@@ -1779,6 +1781,58 @@ impl Image {
             .output(Format::Raw, EncodeOptions::default())
             .bytes()?;
         Ok(Stats::of(&descriptor, &pixels))
+    }
+
+    /// This pipeline's result as 8-bit pixels with alpha premultiplied in
+    /// linear light, in `order`: each colour byte is the sRGB encoding of
+    /// (linear colour × alpha), the form otf-2d-engine's `Rgba8Premul` and
+    /// `Bgra8Premul` images take. Lend [`PremultipliedPixels`]' fields to
+    /// the renderer; there is no further copy. A terminal: it runs the
+    /// pipeline as sRGB RGBA8, first frame of an animation.
+    ///
+    /// Not the usual "sRGB byte × alpha": translucent pixels differ (white
+    /// at 50% is 188 here, 128 there).
+    ///
+    /// # Errors
+    ///
+    /// As [`Output::bytes`].
+    pub fn to_linear_premultiplied(&self, order: ChannelOrder) -> Result<PremultipliedPixels> {
+        let image = self
+            .clone()
+            .first_frame()
+            .to_srgb()
+            .to_pixel_format(PixelFormat::Rgba8);
+        let descriptor = image.descriptor()?;
+        let pixels = image
+            .output(Format::Raw, EncodeOptions::default())
+            .bytes()?;
+        Ok(premultiply::premultiply(
+            descriptor.width,
+            descriptor.height,
+            pixels,
+            order,
+        ))
+    }
+
+    /// An image from 8-bit pixels with alpha premultiplied in linear light
+    /// (as a renderer such as otf-2d-engine writes them), rows `stride`
+    /// bytes apart: the reverse of [`Image::to_linear_premultiplied`],
+    /// giving straight-alpha sRGB RGBA8 that encodes like any other image.
+    ///
+    /// # Errors
+    ///
+    /// [`PixelsError::InvalidArgument`] if `stride` is shorter than a row
+    /// or `pixels` too short for `height` rows.
+    pub fn from_linear_premultiplied(
+        width: u32,
+        height: u32,
+        stride: usize,
+        order: ChannelOrder,
+        pixels: &[u8],
+    ) -> Result<Self> {
+        let descriptor = ImageDescriptor::new(width, height, PixelFormat::Rgba8)?;
+        let straight = premultiply::unpremultiply(width, height, stride, order, pixels)?;
+        Self::from_raw(descriptor, straight)
     }
 
     /// Compare this pipeline's result with `other`'s, pixel by pixel, for
