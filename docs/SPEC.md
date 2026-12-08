@@ -38,6 +38,8 @@ implementation detail and may change without notice.
   CMYK and YCCK included (their pixels are `Unsupported`), with the Adobe
   APP14 transform and whether CMYK is stored inverted, for containers that
   embed JPEG data unchanged.
+- Image diff: `Image::diff(other, options)` is pixelmatch 8's comparison
+  (same counts and diff image), on RGBA8 sRGB, for visual regression tests.
 - Placeholders: `Image::thumbhash()` returns a ThumbHash (about 25 bytes,
   matching the reference implementation's) of the result scaled to fit
   100×100; `Image::from_thumbhash` decodes one to an RGBA8 image whose

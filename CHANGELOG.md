@@ -7,6 +7,12 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `Image::diff` compares two images for visual regression tests: a port of
+  pixelmatch 8 (OKLab HyAB distance, anti-aliasing detected and not
+  counted), returning the mismatched count, an optional N×N window maximum
+  and a diff image. `DiffOptions` carries pixelmatch's options (threshold,
+  anti-aliasing, mask output, darker-pixel colour, checkerboard, ignore
+  mask). Counts and diff images match the official package's exactly.
 - `read_jpeg_header` (`otf_pixels_codec_jpeg::read_header`) reads a JPEG's
   header without decoding it: size, precision, component count, progressive
   or not, the Adobe APP14 marker and transform, the colour model (grey,

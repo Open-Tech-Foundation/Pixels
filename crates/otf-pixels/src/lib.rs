@@ -130,8 +130,10 @@
 use otf_pixels_core::{BufferSource, Op, Prefixed, Producer, TileBuf};
 use std::sync::Arc;
 
+mod diff;
 mod metadata;
 mod thumbhash;
+pub use diff::{DiffOptions, ImageDiff};
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
 
 pub use otf_pixels_core::{
@@ -1777,6 +1779,74 @@ impl Image {
             .output(Format::Raw, EncodeOptions::default())
             .bytes()?;
         Ok(Stats::of(&descriptor, &pixels))
+    }
+
+    /// Compare this pipeline's result with `other`'s, pixel by pixel, for
+    /// visual regression tests: pixelmatch's algorithm and defaults (OKLab
+    /// distance, anti-aliasing detected and not counted). Both run as RGBA8
+    /// sRGB, first frame of an animation, and must be the same size.
+    ///
+    /// # Errors
+    ///
+    /// [`PixelsError::InvalidArgument`] if the sizes differ, the threshold
+    /// or alpha is outside 0 to 1, or the ignore mask's length is not the
+    /// pixel count; otherwise as [`Output::bytes`].
+    pub fn diff(&self, other: &Self, options: &DiffOptions) -> Result<ImageDiff> {
+        if !(0.0..=1.0).contains(&options.threshold) {
+            return Err(PixelsError::invalid_argument(
+                "threshold",
+                format!("{} is outside 0..=1", options.threshold),
+            ));
+        }
+        if !(0.0..=1.0).contains(&options.alpha) {
+            return Err(PixelsError::invalid_argument(
+                "alpha",
+                format!("{} is outside 0..=1", options.alpha),
+            ));
+        }
+        let rgba = |image: &Self| -> Result<(ImageDescriptor, Vec<u8>)> {
+            let image = image
+                .clone()
+                .first_frame()
+                .to_srgb()
+                .to_pixel_format(PixelFormat::Rgba8);
+            let descriptor = image.descriptor()?;
+            let pixels = image
+                .output(Format::Raw, EncodeOptions::default())
+                .bytes()?;
+            Ok((descriptor, pixels))
+        };
+        let (first, one) = rgba(self)?;
+        let (second, two) = rgba(other)?;
+        if (first.width, first.height) != (second.width, second.height) {
+            return Err(PixelsError::invalid_argument(
+                "other",
+                format!(
+                    "{}x{} does not match {}x{}",
+                    second.width, second.height, first.width, first.height
+                ),
+            ));
+        }
+        let (width, height) = (first.width as usize, first.height as usize);
+        if let Some(mask) = &options.ignore_mask {
+            if mask.len() != width * height {
+                return Err(PixelsError::invalid_argument(
+                    "ignore_mask",
+                    format!("{} bytes for {} pixels", mask.len(), width * height),
+                ));
+            }
+        }
+        let mut output = vec![0; one.len()];
+        let counts = diff::compare(&one, &two, &mut output, width, height, options);
+        Ok(ImageDiff {
+            mismatched: counts.mismatched,
+            total: (width * height) as u64,
+            window_max: counts.window_max,
+            image: Self::from_raw(
+                ImageDescriptor::new(first.width, first.height, PixelFormat::Rgba8)?,
+                output,
+            )?,
+        })
     }
 
     /// A [ThumbHash](https://evanw.github.io/thumbhash/) of this pipeline's
