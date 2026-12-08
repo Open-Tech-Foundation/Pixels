@@ -122,11 +122,13 @@ The format is identified from the file's first bytes, never from its name.
 | --- | --- |
 | Resize (seven filters, sharp's fit modes and positions) | `resize`, `resize_with`, `thumbnail` |
 | Geometry | `crop`, `extend`, `trim`, `rotate` (any angle; multiples of 90° exact), `flip`, `flop`, `affine`, `orient` |
-| Colour | `modulate`, `greyscale`, `tint`, `negate`, `gamma`, `linear`, `recomb`, `threshold`, `to_srgb`, `to_pixel_format`, `flatten` |
+| Colour | `modulate`, `greyscale`, `tint`, `negate`, `gamma`, `linear`, `recomb`, `threshold`, `to_srgb`, `to_pixel_format`, `flatten`; `colour_space` reports sRGB, Display P3, Rec.2020, Adobe RGB or other (from ICC or CICP) |
 | Channels | `extract_channel`, `extract_channel_named`, `ensure_alpha`, `remove_alpha` |
-| Filters | `blur`, `sharpen`, `convolve` |
+| Filters | `blur` (separable Gaussian, sigma up to 1000), `sharpen`, `convolve` |
 | Compositing (gravity, tiling, sharp's 25 blend modes) | `composite_overlays`, `composite`, `composite_with` |
 | Animation (open with `OpenOptions::with_animated(true)`; every op applies to each frame) | `frame_count`, `first_frame`, `frame`, `into_strip`, `with_loop_count`, `with_frame_duration(s)`, `OpenOptions::with_frames` |
+| Compare and fingerprint | `diff` (pixelmatch-compatible visual diff), `image_hash` (aHash, dHash, pHash; `imagehash`-compatible), `thumbhash` / `from_thumbhash` placeholders |
+| Interop | `to_linear_premultiplied` / `from_linear_premultiplied` (2D-Engine's premultiplied RGBA/BGRA), `read_jpeg_header` (incl. CMYK, for embedding JPEGs unchanged) |
 | Output | `output(format, options)` then `bytes()` or `write(sink)` |
 
 Chaining never fails: an error is carried to `bytes()` or `write()` and
