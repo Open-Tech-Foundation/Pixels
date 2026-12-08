@@ -6,6 +6,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Docs: README operations table, ROADMAP and ARCHITECTURE cover the
+  diff, hashes, ThumbHash, colour space, premultiply, JPEG header and
+  `otf-compress` changes.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

@@ -85,14 +85,17 @@ Ordered by expected value, each gated on its own ADR before work starts:
 1. **GPU backend** — wgpu compute, opt-in per pipeline (ADR-0007).
 2. **Op fusion** — merge adjacent pointwise ops into one kernel pass.
 3. **ICC color management** — profiles are preserved and matrix/TRC ones
-   converted to sRGB (ADR-0015); LUT-based and CMYK profiles, other
-   rendering intents and non-sRGB targets remain.
+   converted to sRGB (ADR-0015), as are CICP-tagged AVIF, PNG and JPEG XL
+   images; LUT-based and CMYK profiles (so CMYK JPEG pixels), HDR
+   (PQ/HLG) tone mapping, other rendering intents, non-sRGB targets and
+   float wide-gamut input remain.
 4. ~~**Progressive JPEG encode; WebP from scratch**~~ — both done: WebP
    (ADR-0014) and progressive JPEG output, with per-scan optimized tables.
 5. ~~**Animation pipelines**~~ — done: GIF, WebP and JPEG XL, decode and
    encode, as a per-frame replay of one graph (ADR-0020). AVIF sequences
    stay out: they need AV1 inter coding.
-6. **ThumbHash placeholders** — cheap LQIP terminal.
+6. ~~**ThumbHash placeholders**~~ — done: `thumbhash()` / `from_thumbhash()`,
+   checked against the reference `thumbhash` package.
 
 ## Explicit non-goals
 

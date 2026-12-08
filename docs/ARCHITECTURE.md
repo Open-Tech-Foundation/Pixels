@@ -147,9 +147,12 @@ in the host's repository, not here.
 ```
 otf-pixels           facade: Image API, graph builders, re-exports
 otf-pixels-core      graph, scheduler, tile cache, backend traits
-otf-pixels-ops       op kernels (scalar + SIMD)
-otf-pixels-codec-*   one crate per format (png, jpeg, gif, tiff, raw, webp, avif)
+otf-pixels-ops       op kernels (scalar + SIMD), palette quantization
+otf-pixels-codec-*   one crate per format (png, jpeg, gif, tiff, raw, webp, avif, jxl)
 ```
+
+Deflate, zlib, LZW and checksums come from `otf-compress`, a separate
+project shared with otf-pdf, otf-fonts and ES-Runtime (ADR-0022).
 
 Host bindings (e.g. a JS runtime's image API) are separate crates in their
 own repositories, built on the `otf-pixels` facade.
