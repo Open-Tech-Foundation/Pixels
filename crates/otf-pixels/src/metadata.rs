@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use otf_pixels_core::{
-    Animation, Background, ChannelLayout, Comment, Density, Format, ImageDescriptor, Orientation,
-    PixelFormat, SampleKind,
+    Animation, Background, ChannelLayout, ColourEncoding, ColourSpace, Comment, Density, Format,
+    ImageDescriptor, Orientation, PixelFormat, SampleKind,
 };
 
 /// What a source file says about itself, read from its headers (sharp's
@@ -59,6 +59,12 @@ pub struct SourceMetadata {
     pub comments: Vec<Comment>,
     /// The embedded ICC profile.
     pub icc: Option<Arc<[u8]>>,
+    /// The colour encoding the file states without a profile (AVIF's CICP,
+    /// JPEG XL's header); the profile takes precedence when both are set.
+    pub colour_encoding: Option<ColourEncoding>,
+    /// The well-known space the stored pixels are in, from the profile or
+    /// the stated encoding; sRGB when neither is present.
+    pub colour_space: ColourSpace,
     /// The EXIF block, TIFF-structured, as the file stores it.
     pub exif: Option<Arc<[u8]>>,
     /// The XMP packet.
@@ -110,6 +116,8 @@ impl SourceMetadata {
             compression: info.compression,
             comments: info.comments,
             icc: icc.map(Arc::from),
+            colour_encoding: None,
+            colour_space: ColourSpace::Srgb,
             exif: exif.map(Arc::from),
             xmp,
         }

@@ -128,6 +128,9 @@ encoding, converts the same way (`Image::to_srgb` uses it when no profile
 is set): any RGB primaries with sRGB, linear, gamma or BT.709 curves. HDR
 curves (PQ, HLG) need tone mapping and are left unconverted. PNG's
 `cICP`, `cHRM` and `gAMA` are not read.
+`Image::colour_space()` reports the pixels' space (sRGB, Display P3,
+Rec.2020, Adobe RGB or other) and `SourceMetadata::colour_space` the
+file's, from the profile or stated encoding.
 Alpha is
 unassociated (straight) at API boundaries; ops that require premultiplied
 alpha convert internally.

@@ -140,10 +140,10 @@ pub use premultiply::{ChannelOrder, PremultipliedPixels};
 
 pub use otf_pixels_core::{
     AccessPattern, Animation, Background, Cancel, ChannelLayout, ChromaSubsampling, Codec,
-    ColorModel, ColourEncoding, Comment, Decoder, Density, EncodeOptions, Encoder, ErrorCode,
-    Format, FrameInfo, ImageDescriptor, Limit, Limits, Metadata, Orientation, PixelFormat,
-    PixelsError, PlanOptions, Primaries, Region, ResolutionUnit, Result, RunStats, SampleKind,
-    Scheduler, SchedulerOptions, Sink, Source, SourceInfo, TileShape, Transfer,
+    ColorModel, ColourEncoding, ColourSpace, Comment, Decoder, Density, EncodeOptions, Encoder,
+    ErrorCode, Format, FrameInfo, ImageDescriptor, Limit, Limits, Metadata, Orientation,
+    PixelFormat, PixelsError, PlanOptions, Primaries, Region, ResolutionUnit, Result, RunStats,
+    SampleKind, Scheduler, SchedulerOptions, Sink, Source, SourceInfo, TileShape, Transfer,
     evaluate as evaluate_reference,
 };
 pub use otf_pixels_ops::{
@@ -771,7 +771,8 @@ impl Image {
         } else {
             decoder
         };
-        let source = SourceMetadata::new(
+        let encoding = decoder.colour_encoding();
+        let mut source = SourceMetadata::new(
             format,
             stored,
             orientation,
@@ -782,7 +783,8 @@ impl Image {
             xmp.clone(),
             info,
         );
-        let encoding = decoder.colour_encoding();
+        source.colour_encoding = encoding;
+        source.colour_space = colour_space_of(icc.as_deref(), encoding.as_ref());
         let mut image = Self::from_decoder(decoder, format).with_icc_profile(icc);
         image.encoding = encoding;
         if count > 1 {
@@ -1995,6 +1997,26 @@ impl Image {
     /// [`PixelsError::Malformed`] if `hash` is shorter than its header.
     pub fn thumbhash_aspect_ratio(hash: &[u8]) -> Result<f64> {
         thumbhash::aspect_ratio(hash)
+    }
+
+    /// The well-known colour space this pipeline's pixels are in: from the
+    /// ICC profile they carry, else the encoding the source stated, else
+    /// sRGB. Opening converts to sRGB by default
+    /// ([`OpenOptions::to_srgb`]), so this is [`ColourSpace::Srgb`] unless
+    /// that was turned off or the source could not be converted (an HDR
+    /// curve, a LUT-based profile), when it names what the pixels hold, or
+    /// [`ColourSpace::Other`]. [`SourceMetadata::colour_space`] gives the
+    /// file's, before conversion.
+    #[must_use]
+    pub fn colour_space(&self) -> ColourSpace {
+        colour_space_of(self.icc.as_deref(), self.encoding.as_ref())
+    }
+
+    /// The colour encoding the pixels are in when stated without a profile
+    /// and not yet converted (see [`Image::colour_space`]).
+    #[must_use]
+    pub const fn colour_encoding(&self) -> Option<&ColourEncoding> {
+        self.encoding.as_ref()
     }
 
     /// Declare the ICC profile the pixels are in, or with `None` drop it and
@@ -3415,3 +3437,13 @@ const _: () = {
     shareable::<PixelsError>();
     shareable::<Scheduler>();
 };
+
+/// The well-known space of pixels carrying `icc` (which wins) or stated as
+/// `encoding`; sRGB with neither.
+fn colour_space_of(icc: Option<&[u8]>, encoding: Option<&ColourEncoding>) -> ColourSpace {
+    match (icc, encoding) {
+        (Some(profile), _) => otf_pixels_ops::profile_colour_space(profile),
+        (None, Some(encoding)) => encoding.colour_space(),
+        (None, None) => ColourSpace::Srgb,
+    }
+}

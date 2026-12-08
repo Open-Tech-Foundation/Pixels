@@ -78,7 +78,7 @@ pub use convolve::{Convolve, Kernel};
 pub use extend::{Extend, ExtendWith};
 pub use filter::{Filter, Run, Weights};
 pub use geometry::{Crop, Flip, Flop};
-pub use icc::{Conversion, ToSrgb, Unconvertible};
+pub use icc::{Conversion, ToSrgb, Unconvertible, profile_colour_space};
 pub use pointwise::{ExtractChannel, Flatten, Modulate};
 pub use resize::{Fit, Position, Resize, ResizeOptions};
 pub use rotate::{Quarter, Rotate};

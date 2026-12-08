@@ -63,3 +63,51 @@ fn dropping_the_profile_label_drops_the_encoding_too() {
     let relabelled = raw(open(JXL, false).with_icc_profile(None).to_srgb());
     assert_eq!(stored, relabelled);
 }
+
+#[test]
+fn colour_space_reports_stored_and_current_pixels() {
+    use otf_pixels::ColourSpace;
+    for bytes in [AVIF, JXL] {
+        // Converted on open: the pixels are sRGB, the file was P3.
+        let opened = open(bytes, true);
+        assert_eq!(opened.colour_space(), ColourSpace::Srgb);
+        assert_eq!(
+            opened.source_metadata().unwrap().colour_space,
+            ColourSpace::DisplayP3
+        );
+        // Kept as stored: the pixels are P3.
+        let kept = open(bytes, false);
+        assert_eq!(kept.colour_space(), ColourSpace::DisplayP3);
+        assert!(kept.colour_encoding().is_some());
+        assert_eq!(kept.to_srgb().colour_space(), ColourSpace::Srgb);
+    }
+}
+
+#[test]
+fn icc_tagged_files_report_their_space() {
+    use otf_pixels::ColourSpace;
+    for (file, space) in [
+        ("display_p3.png", ColourSpace::DisplayP3),
+        ("adobe_rgb.png", ColourSpace::AdobeRgb),
+        ("rec2020.png", ColourSpace::Rec2020),
+        ("prophoto.png", ColourSpace::Other),
+    ] {
+        let path = format!("{}/tests/fixtures/icc/{file}", env!("CARGO_MANIFEST_DIR"));
+        let kept = Image::open_with(&path, OpenOptions::default().with_to_srgb(false)).unwrap();
+        assert_eq!(kept.colour_space(), space, "{file}");
+        assert_eq!(
+            kept.source_metadata().unwrap().colour_space,
+            space,
+            "{file}"
+        );
+        let converted = Image::open(&path).unwrap();
+        assert_eq!(converted.colour_space(), ColourSpace::Srgb, "{file}");
+    }
+    // A plain image is sRGB.
+    let plain = Image::from_raw(
+        otf_pixels::ImageDescriptor::new(1, 1, otf_pixels::PixelFormat::Rgb8).unwrap(),
+        vec![0; 3],
+    )
+    .unwrap();
+    assert_eq!(plain.colour_space(), ColourSpace::Srgb);
+}

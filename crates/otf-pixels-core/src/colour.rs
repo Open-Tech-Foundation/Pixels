@@ -168,6 +168,55 @@ impl ColourEncoding {
     }
 }
 
+/// Which well-known RGB space pixels are in, as a renderer needs to know to
+/// convert them. Named only when both the primaries and the transfer curve
+/// fit: sRGB's curve for sRGB and Display P3, sRGB's or BT.709's for
+/// Rec.2020, gamma 2.2 for Adobe RGB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ColourSpace {
+    /// sRGB: what pixels without a profile are.
+    #[default]
+    Srgb,
+    /// Display P3.
+    DisplayP3,
+    /// Rec.2020 primaries with a standard-range curve.
+    Rec2020,
+    /// Adobe RGB (1998).
+    AdobeRgb,
+    /// Something else: a profile or encoding that is none of the above,
+    /// one that cannot be read, or a high-dynamic-range curve.
+    Other,
+}
+
+impl Primaries {
+    /// Adobe RGB (1998), D65.
+    pub const ADOBE_RGB: Self = Self {
+        rgb: [[0.64, 0.33], [0.21, 0.71], [0.15, 0.06]],
+        white: D65,
+    };
+}
+
+/// Adobe RGB's curve exponent, 563/256.
+pub const ADOBE_RGB_GAMMA: f64 = 563.0 / 256.0;
+
+impl ColourEncoding {
+    /// The well-known space this encoding is, if any.
+    #[must_use]
+    pub fn colour_space(&self) -> ColourSpace {
+        let near = |p: &Primaries| self.primaries.near(p, 1e-3);
+        let gamma =
+            |want: f64| matches!(self.transfer, Transfer::Gamma(g) if (g - want).abs() < 0.02);
+        match self.transfer {
+            Transfer::Srgb if near(&Primaries::BT709) => ColourSpace::Srgb,
+            Transfer::Srgb if near(&Primaries::DISPLAY_P3) => ColourSpace::DisplayP3,
+            Transfer::Srgb | Transfer::Bt709 if near(&Primaries::BT2020) => ColourSpace::Rec2020,
+            _ if gamma(ADOBE_RGB_GAMMA) && near(&Primaries::ADOBE_RGB) => ColourSpace::AdobeRgb,
+            _ => ColourSpace::Other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +232,17 @@ mod tests {
         assert_eq!(Transfer::from_cicp(200), Transfer::Unknown);
         assert!(ColourEncoding::from_cicp(10, 13).is_none());
         assert!(ColourEncoding::from_cicp(3, 13).is_none());
+    }
+
+    #[test]
+    fn encodings_name_their_spaces() {
+        let space = |p, t| ColourEncoding::from_cicp(p, t).map(|e| e.colour_space());
+        assert_eq!(space(1, 13), Some(ColourSpace::Srgb));
+        assert_eq!(space(12, 13), Some(ColourSpace::DisplayP3));
+        assert_eq!(space(9, 1), Some(ColourSpace::Rec2020));
+        assert_eq!(space(9, 16), Some(ColourSpace::Other));
+        assert_eq!(space(11, 13), Some(ColourSpace::Other));
+        let adobe = ColourEncoding::new(Primaries::ADOBE_RGB, Transfer::Gamma(ADOBE_RGB_GAMMA));
+        assert_eq!(adobe.colour_space(), ColourSpace::AdobeRgb);
     }
 }

@@ -7,6 +7,14 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Colour space reporting. `Image::colour_space()` names the space the
+  pipeline's pixels are in (sRGB, Display P3, Rec.2020, Adobe RGB, or
+  other) from the ICC profile they carry or the encoding the source stated;
+  `SourceMetadata::colour_space` gives the file's, before conversion, and
+  `colour_encoding` its CICP/JPEG XL encoding. A space is named only when
+  both primaries and curve fit; HDR curves are `Other`.
+  `profile_colour_space` classifies any ICC profile. Requested by 2D-Engine,
+  so wide-gamut images can be drawn without losing their gamut.
 - `Image::to_linear_premultiplied(order)` gives 8-bit pixels with alpha
   premultiplied in linear light (each colour byte the sRGB encoding of
   linear colour × alpha), in RGBA or BGRA, with width, height and stride:

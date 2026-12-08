@@ -19,8 +19,8 @@
 )]
 
 use otf_pixels_core::{
-    ChannelLayout, ColourEncoding, ImageDescriptor, Op, PixelFormat, PixelsError, Region, Result,
-    SampleKind, Tile, TileMut, Transfer,
+    ADOBE_RGB_GAMMA, ChannelLayout, ColourEncoding, ColourSpace, ImageDescriptor, Op, PixelFormat,
+    PixelsError, Primaries, Region, Result, SampleKind, Tile, TileMut, Transfer,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -494,6 +494,80 @@ impl ToSrgb {
     }
 }
 
+/// Which well-known space an ICC `profile` describes, from its colorants
+/// and tone curves; [`ColourSpace::Other`] for any other profile and for
+/// one that cannot be read (LUT-based, CMYK, damaged). A grey profile with
+/// sRGB's curve is [`ColourSpace::Srgb`].
+#[must_use]
+pub fn profile_colour_space(profile: &[u8]) -> ColourSpace {
+    classify_profile(profile).unwrap_or(ColourSpace::Other)
+}
+
+fn classify_profile(profile: &[u8]) -> Option<ColourSpace> {
+    let tags = Tags::parse(profile).ok()?;
+    if profile.get(20..24)? != b"XYZ " {
+        return None;
+    }
+    let matches = |curve: &Curve, decode: &dyn Fn(f64) -> f64| {
+        (0..=32).all(|k| {
+            let x = f64::from(k) / 32.0;
+            (curve.eval(x) - decode(x)).abs() < 3e-3
+        })
+    };
+    let srgb = |x: f64| srgb_decode(x);
+    let bt709 = |x: f64| {
+        if x < 0.081 {
+            x / 4.5
+        } else {
+            ((x + 0.099) / 1.099).powf(1.0 / 0.45)
+        }
+    };
+    let adobe = |x: f64| x.powf(ADOBE_RGB_GAMMA);
+    match profile.get(16..20)? {
+        b"GRAY" => {
+            let curve = tags.curve(b"kTRC").ok()?;
+            Some(if matches(&curve, &srgb) {
+                ColourSpace::Srgb
+            } else {
+                ColourSpace::Other
+            })
+        }
+        b"RGB " => {
+            let columns = [
+                tags.xyz(b"rXYZ").ok()?,
+                tags.xyz(b"gXYZ").ok()?,
+                tags.xyz(b"bXYZ").ok()?,
+            ];
+            let curves = [
+                tags.curve(b"rTRC").ok()?,
+                tags.curve(b"gTRC").ok()?,
+                tags.curve(b"bTRC").ok()?,
+            ];
+            let near = |primaries: &Primaries| {
+                let want = colorants(primaries.rgb, primaries.white);
+                (0..3).all(|j| {
+                    columns
+                        .get(j)
+                        .is_some_and(|c| (0..3).all(|i| (c[i] - want[i][j]).abs() < 3e-3))
+                })
+            };
+            let all = |decode: &dyn Fn(f64) -> f64| curves.iter().all(|c| matches(c, decode));
+            Some(if near(&Primaries::BT709) && all(&srgb) {
+                ColourSpace::Srgb
+            } else if near(&Primaries::DISPLAY_P3) && all(&srgb) {
+                ColourSpace::DisplayP3
+            } else if near(&Primaries::BT2020) && (all(&srgb) || all(&bt709)) {
+                ColourSpace::Rec2020
+            } else if near(&Primaries::ADOBE_RGB) && all(&adobe) {
+                ColourSpace::AdobeRgb
+            } else {
+                ColourSpace::Other
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Whether a profile is sRGB to within a fraction of an 8-bit step: an
 /// identity matrix and sRGB's curve on every channel.
 fn is_srgb(curves: &[Curve], matrix: &Matrix) -> bool {
@@ -947,5 +1021,23 @@ mod tests {
                 assert!((got - want).abs() < 1e-3, "{got} vs {want}");
             }
         }
+    }
+
+    #[test]
+    fn profiles_name_their_spaces() {
+        let fixture = |name: &str| {
+            std::fs::read(format!(
+                "{}/../otf-pixels/tests/fixtures/icc/{name}.icc",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        let space = |name: &str| profile_colour_space(&fixture(name));
+        assert_eq!(space("display_p3"), ColourSpace::DisplayP3);
+        assert_eq!(space("adobe_rgb"), ColourSpace::AdobeRgb);
+        assert_eq!(space("rec2020"), ColourSpace::Rec2020);
+        assert_eq!(space("prophoto"), ColourSpace::Other);
+        assert_eq!(space("grey_gamma22"), ColourSpace::Other);
+        assert_eq!(profile_colour_space(b"not a profile"), ColourSpace::Other);
     }
 }
