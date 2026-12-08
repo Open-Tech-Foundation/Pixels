@@ -40,6 +40,14 @@ versioning: [SemVer](https://semver.org/).
   kernel limit (about sigma 10).
 
 ### Fixed
+- Wide-gamut AVIF and JPEG XL files open in the right colours. A colour
+  space stated without an ICC profile (AVIF's CICP code points, JPEG XL's
+  colour encoding) was ignored, so a Display P3 or Rec.2020 image was taken
+  as sRGB and came out desaturated. Opening now converts it to sRGB like an
+  ICC profile (within one level of lcms2 on Display P3); `Image::to_srgb`
+  does so later for an image opened without conversion. HDR curves (PQ,
+  HLG) are left unconverted. New: `Decoder::colour_encoding`,
+  `ColourEncoding`, `Primaries`, `Transfer`, `ToSrgb::from_encoding`.
 - Cancellation (ADR-0021) now stops a running op inside its tile, not only
   between tiles. The scheduler and the reference evaluator run sources, ops
   and encoders inside the run's `Cancel::scope` — on pool threads too — so

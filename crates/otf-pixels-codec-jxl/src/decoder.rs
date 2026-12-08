@@ -38,6 +38,8 @@ pub struct JxlDecoder {
     row: u32,
     orientation: Orientation,
     icc: Option<Vec<u8>>,
+    /// The samples' encoding when the header states one other than sRGB.
+    encoding: Option<otf_pixels_core::ColourEncoding>,
     exif: Option<Vec<u8>>,
     xmp: Option<Vec<u8>>,
     info: SourceInfo,
@@ -110,6 +112,7 @@ impl JxlDecoder {
         let orientation = Orientation::from_exif(header.orientation as u16).unwrap_or_default();
         // XYB images are delivered as sRGB, so their profile does not apply.
         let icc = if header.xyb { None } else { icc };
+        let encoding = colour_encoding(&header);
         let mut info = SourceInfo::default();
         info.bits_per_sample = u8::try_from(header.bit_depth.bits).ok();
         // XYB is how libjxl codes lossy images; lossless keeps the colour
@@ -126,6 +129,7 @@ impl JxlDecoder {
             row: 0,
             orientation,
             icc,
+            encoding,
             exif,
             xmp,
             info,
@@ -200,6 +204,10 @@ impl Decoder for JxlDecoder {
 
     fn icc_profile(&self) -> Option<&[u8]> {
         self.icc.as_deref()
+    }
+
+    fn colour_encoding(&self) -> Option<otf_pixels_core::ColourEncoding> {
+        self.encoding
     }
 
     fn exif(&self) -> Option<&[u8]> {
@@ -321,4 +329,37 @@ impl Codec for JxlCodec {
     fn probe(&self, prefix: &[u8]) -> bool {
         probe(prefix)
     }
+}
+
+/// What the delivered samples are encoded in, when the header says so
+/// without an ICC profile and it is not sRGB. XYB decodes to sRGB primaries
+/// in the stated transfer; other images keep their stated space.
+fn colour_encoding(
+    header: &crate::decode::header::ImageHeader,
+) -> Option<otf_pixels_core::ColourEncoding> {
+    use crate::decode::header::Transfer as T;
+    use otf_pixels_core::{ColourEncoding, Primaries, Transfer};
+    let colour = &header.colour;
+    if colour.want_icc {
+        return None;
+    }
+    let transfer = match colour.transfer {
+        // The header's gamma is the encoding exponent.
+        T::Gamma(g) if g > 0.0 => Transfer::Gamma(1.0 / f64::from(g)),
+        T::Gamma(_) | T::Unknown => Transfer::Unknown,
+        T::Bt709 => Transfer::Bt709,
+        T::Linear => Transfer::Linear,
+        T::Srgb => Transfer::Srgb,
+        T::Pq => Transfer::Pq,
+        T::Dci => Transfer::Gamma(2.6),
+        T::Hlg => Transfer::Hlg,
+    };
+    let primaries = if header.xyb {
+        Primaries::BT709
+    } else {
+        let p = colour.primaries.map(|xy| xy.map(f64::from));
+        Primaries::new(p, colour.white.map(f64::from))
+    };
+    let encoding = ColourEncoding::new(primaries, transfer);
+    (!encoding.is_srgb()).then_some(encoding)
 }

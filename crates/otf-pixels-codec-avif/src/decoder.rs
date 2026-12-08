@@ -552,6 +552,27 @@ impl Decoder for AvifDecoder {
         self.info.icc.as_deref()
     }
 
+    /// The container's `nclx` code points, or else the AV1 sequence
+    /// header's, as the pixel decode takes its matrix.
+    fn colour_encoding(&self) -> Option<otf_pixels_core::ColourEncoding> {
+        let (primaries, transfer) = match &self.info.colour {
+            Some(Colour::Nclx {
+                primaries,
+                transfer,
+                ..
+            }) => (*primaries, *transfer),
+            _ => {
+                let sequence =
+                    crate::av1::sequence_header_from_config(self.frame_data.as_deref()?).ok()?;
+                (
+                    u16::from(sequence.color.color_primaries),
+                    u16::from(sequence.color.transfer_characteristics),
+                )
+            }
+        };
+        otf_pixels_core::ColourEncoding::from_cicp(primaries, transfer)
+    }
+
     /// The EXIF block of an `Exif` item describing the primary image.
     fn exif(&self) -> Option<&[u8]> {
         self.exif.as_deref()

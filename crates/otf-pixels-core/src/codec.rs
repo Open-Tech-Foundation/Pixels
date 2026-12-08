@@ -706,6 +706,16 @@ pub trait Decoder: Send + fmt::Debug {
         None
     }
 
+    /// The samples' colour encoding when the file states it other than by
+    /// an ICC profile: AVIF's CICP code points, JPEG XL's header. `None`
+    /// when unstated (sRGB is assumed) or stated by
+    /// [`Decoder::icc_profile`], which takes precedence.
+    ///
+    /// Reported, never applied, like [`Decoder::icc_profile`].
+    fn colour_encoding(&self) -> Option<crate::ColourEncoding> {
+        None
+    }
+
     /// The embedded EXIF block, if the file carries one: the TIFF-structured
     /// bytes from the byte-order mark (`II` or `MM`), without the `Exif\0\0`
     /// identifier a JPEG wraps it in.

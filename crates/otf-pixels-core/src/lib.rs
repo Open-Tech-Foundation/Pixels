@@ -51,6 +51,7 @@
 mod cache;
 mod cancel;
 mod codec;
+mod colour;
 mod error;
 mod eval;
 pub mod exif;
@@ -77,6 +78,7 @@ pub use codec::{
     Animation, Background, ChromaSubsampling, Codec, Comment, DecodeCapability, Decoder, Density,
     EncodeOptions, Encoder, Format, FrameInfo, Metadata, ResolutionUnit, SourceInfo,
 };
+pub use colour::{ColourEncoding, Primaries, Transfer};
 pub use error::{ErrorCode, Limit, PixelsError, Result};
 pub use eval::{demand, evaluate, evaluate_cancellable, evaluate_rows, evaluate_rows_cancellable};
 pub use frames::{FrameReplay, rebind_source};

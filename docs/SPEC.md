@@ -122,7 +122,12 @@ written into any output format with a place for one; GIF and raw drop it.
 Opening converts matrix/TRC RGB and grey profiles to sRGB (relative
 colorimetric, clipped, within one step of lcms2) and drops the profile
 (`OpenOptions::to_srgb`, default on; ADR-0015). Other profiles are kept
-unconverted.
+unconverted. A colour space stated without a profile, AVIF's CICP code
+points (`nclx`, else the AV1 sequence header) and JPEG XL's colour
+encoding, converts the same way (`Image::to_srgb` uses it when no profile
+is set): any RGB primaries with sRGB, linear, gamma or BT.709 curves. HDR
+curves (PQ, HLG) need tone mapping and are left unconverted. PNG's
+`cICP`, `cHRM` and `gAMA` are not read.
 Alpha is
 unassociated (straight) at API boundaries; ops that require premultiplied
 alpha convert internally.

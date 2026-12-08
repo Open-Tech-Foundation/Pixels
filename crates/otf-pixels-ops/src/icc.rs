@@ -19,8 +19,8 @@
 )]
 
 use otf_pixels_core::{
-    ChannelLayout, ImageDescriptor, Op, PixelFormat, PixelsError, Region, Result, SampleKind, Tile,
-    TileMut,
+    ChannelLayout, ColourEncoding, ImageDescriptor, Op, PixelFormat, PixelsError, Region, Result,
+    SampleKind, Tile, TileMut, Transfer,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -109,6 +109,8 @@ fn srgb_decode(value: f64) -> f64 {
 
 type Matrix = [[f64; 3]; 3];
 
+const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
 fn mat_mul(a: &Matrix, b: &Matrix) -> Matrix {
     let mut out = [[0.0; 3]; 3];
     for (i, row) in out.iter_mut().enumerate() {
@@ -151,15 +153,21 @@ fn mat_inv(m: &Matrix) -> Option<Matrix> {
 /// sRGB's colorants adapted to D50 with Bradford, as lcms2 builds its sRGB
 /// profile: BT.709 primaries, white `x, y = 0.3127, 0.3290`.
 fn srgb_colorants() -> Matrix {
+    colorants([[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]], [0.3127, 0.3290])
+}
+
+/// The colorants (linear RGB to D50 XYZ) of `primaries` with white
+/// `white`, adapted to D50 with Bradford as an ICC profile's are.
+fn colorants(primaries: [[f64; 2]; 3], white: [f64; 2]) -> Matrix {
     const BRADFORD: Matrix = [
         [0.8951, 0.2664, -0.1614],
         [-0.7502, 1.7135, 0.0367],
         [0.0389, -0.0685, 1.0296],
     ];
-    let xyz = |x: f64, y: f64| [x / y, 1.0, (1.0 - x - y) / y];
-    let primaries = [xyz(0.64, 0.33), xyz(0.30, 0.60), xyz(0.15, 0.06)];
+    let xyz = |[x, y]: [f64; 2]| [x / y, 1.0, (1.0 - x - y) / y];
+    let primaries = primaries.map(xyz);
     let m: Matrix = [0, 1, 2].map(|i| [0, 1, 2].map(|j| primaries[j][i]));
-    let white = xyz(0.3127, 0.3290);
+    let white = xyz(white);
     let Some(inverse) = mat_inv(&m) else {
         return [[0.0; 3]; 3];
     };
@@ -346,6 +354,71 @@ impl ToSrgb {
         }
     }
 
+    /// What converting pixels in `encoding` (stated without a profile, as
+    /// AVIF's CICP code points and JPEG XL's header do) to sRGB takes.
+    /// `grey` pixels take only its transfer curve.
+    ///
+    /// `Keep` for a high-dynamic-range curve (PQ, HLG), which needs tone
+    /// mapping, and for an unknown one.
+    #[must_use]
+    pub fn from_encoding(encoding: &ColourEncoding, grey: bool) -> Conversion {
+        let curve = match encoding.transfer {
+            Transfer::Srgb => Curve::Parametric(
+                3,
+                [
+                    2.4,
+                    1.0 / 1.055,
+                    0.055 / 1.055,
+                    1.0 / 12.92,
+                    0.040_45,
+                    0.0,
+                    0.0,
+                ],
+            ),
+            Transfer::Linear => Curve::Gamma(1.0),
+            Transfer::Gamma(exponent) => Curve::Gamma(exponent),
+            // The inverse of BT.709's camera curve.
+            Transfer::Bt709 => Curve::Parametric(
+                3,
+                [
+                    1.0 / 0.45,
+                    1.0 / 1.099,
+                    0.099 / 1.099,
+                    1.0 / 4.5,
+                    0.081,
+                    0.0,
+                    0.0,
+                ],
+            ),
+            other => {
+                return Conversion::Keep(Unconvertible::Unsupported(format!(
+                    "the {other:?} transfer curve{}",
+                    if other.is_hdr() {
+                        " needs tone mapping"
+                    } else {
+                        ""
+                    }
+                )));
+            }
+        };
+        let (curves, matrix) = if grey {
+            (vec![curve], IDENTITY)
+        } else {
+            let source = colorants(encoding.primaries.rgb, encoding.primaries.white);
+            let Some(to_srgb) = mat_inv(&srgb_colorants()) else {
+                return Conversion::Keep(Unconvertible::Malformed("sRGB colorants are singular"));
+            };
+            (
+                vec![curve.clone(), curve.clone(), curve],
+                mat_mul(&to_srgb, &source),
+            )
+        };
+        match Self::from_parts(curves, matrix) {
+            Some(op) => Conversion::Convert(op),
+            None => Conversion::AlreadySrgb,
+        }
+    }
+
     fn build(profile: &[u8]) -> std::result::Result<Option<Self>, Unconvertible> {
         let tags = Tags::parse(profile)?;
         let space = profile.get(16..20).unwrap_or_default();
@@ -369,10 +442,7 @@ impl ToSrgb {
                 ];
                 (curves, matrix)
             }
-            b"GRAY" => (
-                vec![tags.curve(b"kTRC")?],
-                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            ),
+            b"GRAY" => (vec![tags.curve(b"kTRC")?], IDENTITY),
             other => {
                 return Err(Unconvertible::Unsupported(format!(
                     "a `{}` colour space profile",
@@ -380,8 +450,13 @@ impl ToSrgb {
                 )));
             }
         };
+        Ok(Self::from_parts(curves, matrix))
+    }
+
+    /// The op for `curves` and `matrix`; `None` if they are sRGB's.
+    fn from_parts(curves: Vec<Curve>, matrix: Matrix) -> Option<Self> {
         if is_srgb(&curves, &matrix) {
-            return Ok(None);
+            return None;
         }
         let lut8 = curves
             .iter()
@@ -390,7 +465,7 @@ impl ToSrgb {
         let encode = (0..ENCODE_TABLE)
             .map(|i| srgb_encode(i as f64 / (ENCODE_TABLE - 1) as f64) as f32)
             .collect();
-        Ok(Some(Self {
+        Some(Self {
             shared: Arc::new(Shared {
                 curves,
                 matrix,
@@ -398,7 +473,7 @@ impl ToSrgb {
                 lut16: OnceLock::new(),
                 encode,
             }),
-        }))
+        })
     }
 
     /// Whether this converts grey (one colour channel) rather than RGB.
@@ -814,5 +889,63 @@ mod tests {
         // Linear grey 0.5 is sRGB 188.
         let encoded = (op.shared.encode(op.shared.lut8[0][128]) * 255.0 + 0.5) as u8;
         assert_eq!(encoded, 188);
+    }
+
+    #[test]
+    fn stated_encodings_convert_keep_or_pass() {
+        use otf_pixels_core::{ColourEncoding, Primaries, Transfer};
+        let srgb = ColourEncoding::SRGB;
+        assert!(matches!(
+            ToSrgb::from_encoding(&srgb, false),
+            Conversion::AlreadySrgb
+        ));
+        assert!(matches!(
+            ToSrgb::from_encoding(&srgb, true),
+            Conversion::AlreadySrgb
+        ));
+        let p3 = ColourEncoding::new(Primaries::DISPLAY_P3, Transfer::Srgb);
+        assert!(matches!(
+            ToSrgb::from_encoding(&p3, false),
+            Conversion::Convert(_)
+        ));
+        // Grey takes only the curve: P3's primaries change nothing.
+        assert!(matches!(
+            ToSrgb::from_encoding(&p3, true),
+            Conversion::AlreadySrgb
+        ));
+        let linear = ColourEncoding::new(Primaries::BT709, Transfer::Linear);
+        assert!(matches!(
+            ToSrgb::from_encoding(&linear, true),
+            Conversion::Convert(_)
+        ));
+        for hdr in [Transfer::Pq, Transfer::Hlg, Transfer::Unknown] {
+            let encoding = ColourEncoding::new(Primaries::BT2020, hdr);
+            assert!(matches!(
+                ToSrgb::from_encoding(&encoding, false),
+                Conversion::Keep(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn display_p3_matrix_is_the_textbook_one() {
+        use otf_pixels_core::{ColourEncoding, Primaries, Transfer};
+        let p3 = ColourEncoding::new(Primaries::DISPLAY_P3, Transfer::Linear);
+        let conversion = ToSrgb::from_encoding(&p3, false);
+        assert!(matches!(conversion, Conversion::Convert(_)));
+        let Conversion::Convert(op) = conversion else {
+            return;
+        };
+        // Linear Display P3 to linear sRGB, both D65.
+        let expected = [
+            [1.224_940, -0.224_940, 0.0],
+            [-0.042_057, 1.042_057, 0.0],
+            [-0.019_638, -0.078_636, 1.098_274],
+        ];
+        for (row, want) in op.shared.matrix.iter().zip(expected) {
+            for (got, want) in row.iter().zip(want) {
+                assert!((got - want).abs() < 1e-3, "{got} vs {want}");
+            }
+        }
     }
 }

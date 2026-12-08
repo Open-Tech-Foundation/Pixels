@@ -140,10 +140,11 @@ pub use premultiply::{ChannelOrder, PremultipliedPixels};
 
 pub use otf_pixels_core::{
     AccessPattern, Animation, Background, Cancel, ChannelLayout, ChromaSubsampling, Codec,
-    ColorModel, Comment, Decoder, Density, EncodeOptions, Encoder, ErrorCode, Format, FrameInfo,
-    ImageDescriptor, Limit, Limits, Metadata, Orientation, PixelFormat, PixelsError, PlanOptions,
-    Region, ResolutionUnit, Result, RunStats, SampleKind, Scheduler, SchedulerOptions, Sink,
-    Source, SourceInfo, TileShape, evaluate as evaluate_reference,
+    ColorModel, ColourEncoding, Comment, Decoder, Density, EncodeOptions, Encoder, ErrorCode,
+    Format, FrameInfo, ImageDescriptor, Limit, Limits, Metadata, Orientation, PixelFormat,
+    PixelsError, PlanOptions, Primaries, Region, ResolutionUnit, Result, RunStats, SampleKind,
+    Scheduler, SchedulerOptions, Sink, Source, SourceInfo, TileShape, Transfer,
+    evaluate as evaluate_reference,
 };
 pub use otf_pixels_ops::{
     Affine, AffineOptions, Blend, Composite, Conversion, ConvertFormat, Convolve, Crop,
@@ -329,6 +330,10 @@ pub struct Image {
     /// The ICC profile the pixels are in, carried to the output; `None` is
     /// sRGB, as SPEC §Pixel formats assumes.
     icc: Option<Arc<[u8]>>,
+    /// The colour encoding the pixels are in when the source stated one
+    /// without a profile (AVIF's CICP, JPEG XL's header); `icc` wins when
+    /// both are set, and `None` with no profile is sRGB.
+    encoding: Option<ColourEncoding>,
     /// The source's animation, when it has more than one frame.
     animation: Option<Arc<Animation>>,
     /// Pages in the source document, at least 1.
@@ -468,6 +473,9 @@ impl Decoder for SkipFrames {
     }
     fn icc_profile(&self) -> Option<&[u8]> {
         self.inner.icc_profile()
+    }
+    fn colour_encoding(&self) -> Option<otf_pixels_core::ColourEncoding> {
+        self.inner.colour_encoding()
     }
     fn exif(&self) -> Option<&[u8]> {
         self.inner.exif()
@@ -774,7 +782,9 @@ impl Image {
             xmp.clone(),
             info,
         );
+        let encoding = decoder.colour_encoding();
         let mut image = Self::from_decoder(decoder, format).with_icc_profile(icc);
+        image.encoding = encoding;
         if count > 1 {
             let (Some(bytes), Some(timing)) = (bytes, animation.as_deref()) else {
                 return Err(PixelsError::graph(
@@ -827,6 +837,7 @@ impl Image {
     pub fn from_producer(producer: Arc<dyn Producer>, format: Format) -> Self {
         Self {
             icc: None,
+            encoding: None,
             animation: None,
             pages: 1,
             trim_offset: None,
@@ -1236,6 +1247,7 @@ impl Image {
                 format,
             )),
             icc: self.icc,
+            encoding: self.encoding,
             animation: self.animation,
             pages: self.pages,
             trim_offset: Some((cut.x, cut.y)),
@@ -1537,6 +1549,7 @@ impl Image {
     fn composite_by(self, overlay: Self, op: Composite) -> Self {
         // The base's profile describes the result; the overlay's pixels are
         // composited as they are.
+        let encoding = self.encoding;
         let (icc, animation, pages, trim_offset, exif) = (
             self.icc,
             self.animation,
@@ -1567,6 +1580,7 @@ impl Image {
         Self {
             inner: otf_pixels_core::Image::combine(&[base, over], op).map_err(Arc::new),
             icc,
+            encoding,
             animation,
             pages,
             trim_offset,
@@ -1589,6 +1603,7 @@ impl Image {
         Self {
             inner: Err(error),
             icc: None,
+            encoding: None,
             animation: None,
             pages: 1,
             trim_offset: None,
@@ -1646,7 +1661,7 @@ impl Image {
     #[must_use]
     pub fn to_srgb(self) -> Self {
         let Some(profile) = self.icc.clone() else {
-            return self;
+            return self.encoding_to_srgb();
         };
         let Ok(descriptor) = self.descriptor() else {
             return self;
@@ -1656,6 +1671,32 @@ impl Image {
                 self.apply(Arc::new(op)).with_icc_profile(None)
             }
             Conversion::AlreadySrgb => self.with_icc_profile(None),
+            _ => self,
+        }
+    }
+
+    /// [`Image::to_srgb`] for pixels in a colour encoding stated without a
+    /// profile.
+    fn encoding_to_srgb(mut self) -> Self {
+        let Some(encoding) = self.encoding else {
+            return self;
+        };
+        let Ok(descriptor) = self.descriptor() else {
+            return self;
+        };
+        let grey = matches!(
+            descriptor.pixel.layout(),
+            ChannelLayout::Gray | ChannelLayout::GrayAlpha
+        );
+        match ToSrgb::from_encoding(&encoding, grey) {
+            Conversion::Convert(op) => {
+                self.encoding = None;
+                self.apply(Arc::new(op))
+            }
+            Conversion::AlreadySrgb => {
+                self.encoding = None;
+                self
+            }
             _ => self,
         }
     }
@@ -1960,6 +2001,9 @@ impl Image {
     /// call them sRGB. Only the label changes, never a pixel.
     #[must_use]
     pub fn with_icc_profile(mut self, profile: Option<Vec<u8>>) -> Self {
+        if profile.is_none() {
+            self.encoding = None;
+        }
         self.icc = profile.map(Arc::from);
         self
     }
@@ -1972,6 +2016,7 @@ impl Image {
     pub fn apply(self, op: Arc<dyn Op>) -> Self {
         Self {
             icc: self.icc,
+            encoding: self.encoding,
             animation: self.animation,
             pages: self.pages,
             trim_offset: self.trim_offset,
