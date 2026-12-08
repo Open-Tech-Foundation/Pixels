@@ -143,9 +143,9 @@ pub use otf_pixels_core::{
 pub use otf_pixels_ops::{
     Affine, AffineOptions, Blend, Composite, Conversion, ConvertFormat, Convolve, Crop,
     EnsureAlpha, Extend, ExtendWith, ExtractChannel, Filter, Fit, Flatten, Flip, Flop, Gamma,
-    Greyscale, Interpolator, Kernel, Linear, Modulate, Negate, Placement, Position, Quarter,
-    Recomb, Resize, ResizeOptions, Rotate, RotateArbitrary, RotateOptions, Threshold, Tint, ToSrgb,
-    Trim, Unconvertible,
+    GaussianBlur, Greyscale, Interpolator, Kernel, Linear, Modulate, Negate, Placement, Position,
+    Quarter, Recomb, Resize, ResizeOptions, Rotate, RotateArbitrary, RotateOptions, Threshold,
+    Tint, ToSrgb, Trim, Unconvertible,
 };
 
 #[cfg(feature = "raw")]
@@ -995,11 +995,13 @@ impl Image {
         self.apply(Arc::new(Convolve::new(kernel)))
     }
 
-    /// Blur with a Gaussian of the given sigma.
+    /// Blur with a Gaussian of the given sigma, up to
+    /// [`GaussianBlur::MAX_SIGMA`] (as sharp). Separable, so the cost grows
+    /// with sigma, not with its square.
     #[must_use]
     pub fn blur(self, sigma: f32) -> Self {
-        match Kernel::gaussian(sigma) {
-            Ok(kernel) => self.convolve(kernel),
+        match GaussianBlur::new(sigma) {
+            Ok(blur) => self.apply(Arc::new(blur)),
             Err(error) => Self::failed(error),
         }
     }

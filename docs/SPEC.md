@@ -123,7 +123,8 @@ alpha convert internally.
 | `flip()` / `flop()` | vertical / horizontal mirror |
 | `affine(matrix, opts)` | any non-singular 2x2 matrix onto its bounding box; input/output offsets, `background`, nearest/bilinear/bicubic |
 | `modulate(opts)` | brightness, saturation, hue |
-| `convolve(kernel)` | arbitrary small kernels; blur/sharpen presets |
+| `convolve(kernel)` | arbitrary small kernels (up to 63×63); sharpen preset |
+| `blur(sigma)` | separable Gaussian, sigma up to 1000 (as sharp); cost grows with sigma, not its square |
 | `composite(other, x, y, blend)` | source-over minimum; more blend modes as capacity allows |
 | `extract_channel` / `flatten(bg)` | channel ops |
 

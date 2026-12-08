@@ -37,7 +37,7 @@ pub fn evaluate(image: &Image) -> Result<TileBuf> {
 /// As [`evaluate`], and [`PixelsError::Cancelled`] once `cancel` is.
 pub fn evaluate_cancellable(image: &Image, cancel: &crate::Cancel) -> Result<TileBuf> {
     let mut cache: HashMap<NodeId, Arc<TileBuf>> = HashMap::new();
-    let buffer = evaluate_node(image.node(), &mut cache, cancel)?;
+    let buffer = cancel.scope(|| evaluate_node(image.node(), &mut cache, cancel))?;
     // The root is usually uniquely owned; unwrap the Arc when it is, and fall
     // back to a clone when the root is also an interior node of a shared graph.
     Ok(Arc::try_unwrap(buffer).unwrap_or_else(|shared| (*shared).clone()))

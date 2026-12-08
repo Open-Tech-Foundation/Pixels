@@ -6,6 +6,22 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- `Image::blur` is a separable Gaussian (`GaussianBlur`): a row pass and a
+  column pass instead of a full 2D kernel. About 60× faster at sigma 10
+  (2000×1500 RGB: 4.6 s → 77 ms in release), closer to the exact blur, and
+  sigma may now go up to 1000, as in sharp, instead of stopping at the 63-tap
+  kernel limit (about sigma 10).
+
+### Fixed
+- Cancellation (ADR-0021) now stops a running op inside its tile, not only
+  between tiles. The scheduler and the reference evaluator run sources, ops
+  and encoders inside the run's `Cancel::scope` — on pool threads too — so
+  `Cancel::checkpoint` sees the run's flag. Before, no production path set
+  the scope, so the checkpoints already in the GIF and WebP code never
+  fired. `blur` and `convolve` check once per row: a 4000×3000 blur at
+  sigma 200 cancelled at 100 ms stops at 100.5 ms.
+
 ## [0.6.0] - 2026-11-25
 
 ### Added

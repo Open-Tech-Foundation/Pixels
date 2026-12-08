@@ -303,6 +303,8 @@ impl Op for Convolve {
         let sample = format.sample_kind();
 
         for y in region.y..region.y + region.height {
+            // Stop inside the tile when the run is cancelled (ADR-0021).
+            otf_pixels_core::Cancel::checkpoint()?;
             let mut row_out: Vec<u8> =
                 Vec::with_capacity(region.width as usize * format.bytes_per_pixel());
             for x in region.x..region.x + region.width {
@@ -429,7 +431,13 @@ impl Convolve {
 /// Clamping to the *tile* is correct because `input_regions` already clamped
 /// the tile to the image: at an image edge the tile stops there too, so
 /// clamping to the tile is clamping to the image.
-const fn clamp_coordinate(centre: u32, tap: u32, radius: u32, start: u32, len: u32) -> u32 {
+pub(crate) const fn clamp_coordinate(
+    centre: u32,
+    tap: u32,
+    radius: u32,
+    start: u32,
+    len: u32,
+) -> u32 {
     let wanted = centre as i64 + tap as i64 - radius as i64;
     let low = start as i64;
     let high = start as i64 + len as i64 - 1;

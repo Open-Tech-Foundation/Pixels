@@ -332,3 +332,81 @@ fn every_buffering_decoder_stops_inside_its_own_work() {
         );
     }
 }
+
+/// Passes its input through, but first cancels `cancel` and then asks
+/// [`Cancel::checkpoint`] — which sees the run's flag only if the op runs
+/// inside the run's cancel scope, on whichever thread computes it.
+#[derive(Debug)]
+struct CancelsMidTile {
+    cancel: Cancel,
+    saw_it: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl otf_pixels_core::Op for CancelsMidTile {
+    fn name(&self) -> &'static str {
+        "cancels-mid-tile"
+    }
+    fn output_descriptor(&self, inputs: &[ImageDescriptor]) -> Result<ImageDescriptor> {
+        Ok(inputs[0])
+    }
+    fn input_regions(
+        &self,
+        output: otf_pixels::Region,
+        _: &[ImageDescriptor],
+    ) -> Result<Vec<otf_pixels::Region>> {
+        Ok(vec![output])
+    }
+    fn access_pattern(&self) -> otf_pixels::AccessPattern {
+        otf_pixels::AccessPattern::Spatial
+    }
+    fn compute(
+        &self,
+        inputs: &[otf_pixels_core::Tile<'_>],
+        output: &mut otf_pixels_core::TileMut<'_>,
+    ) -> Result<()> {
+        self.cancel.cancel();
+        if Cancel::checkpoint().is_err() {
+            self.saw_it.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Cancel::checkpoint()?;
+        otf_pixels_core::copy_region(&inputs[0], output, output.region())
+    }
+}
+
+#[test]
+fn ops_see_the_run_flag_mid_tile_on_every_thread() {
+    // A long op (a large blur, say) checks the flag between its own rows;
+    // that only works if the scheduler runs ops inside the run's scope,
+    // including on pool threads.
+    for threads in [1, 4] {
+        let cancel = Cancel::new();
+        let saw_it = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let op = CancelsMidTile {
+            cancel: cancel.clone(),
+            saw_it: std::sync::Arc::clone(&saw_it),
+        };
+        let result = image()
+            .with_cancel(&cancel)
+            .apply(std::sync::Arc::new(op))
+            .output(Format::Raw, EncodeOptions::default())
+            .threads(threads)
+            .bytes();
+        assert_eq!(code(result), ErrorCode::Cancelled, "{threads} threads");
+        assert!(
+            saw_it.load(std::sync::atomic::Ordering::SeqCst),
+            "{threads} threads"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_blur_stops_inside_its_tile() {
+    // sigma 300 is far past the old 63-tap kernel; one checkpoint per row
+    // means a cancel flag already set ends it before any real work.
+    let result = image()
+        .with_cancel(&cancelled())
+        .blur(300.0)
+        .output(Format::Raw, EncodeOptions::default())
+        .bytes();
+    assert_eq!(code(result), ErrorCode::Cancelled);
+}

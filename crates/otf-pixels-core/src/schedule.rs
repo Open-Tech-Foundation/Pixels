@@ -255,6 +255,18 @@ impl Scheduler {
         &self,
         image: &Image,
         cancel: &crate::Cancel,
+        consume: impl FnMut(Region, &Tile<'_>) -> Result<()>,
+    ) -> Result<RunStats> {
+        // The calling thread runs sources, encoders and `consume` too: give
+        // their checkpoints the run's flag (ADR-0021).
+        cancel.scope(|| self.run_scoped(image, cancel, consume))
+    }
+
+    /// [`Scheduler::run_cancellable`] inside `cancel`'s scope.
+    fn run_scoped(
+        &self,
+        image: &Image,
+        cancel: &crate::Cancel,
         mut consume: impl FnMut(Region, &Tile<'_>) -> Result<()>,
     ) -> Result<RunStats> {
         cancel.check()?;
@@ -465,7 +477,10 @@ fn produce_uncached(node: &Arc<Node>, region: Region, context: &Context) -> Resu
             return Ok(Arc::clone(band));
         }
         let mut buffer = TileBuf::zeroed(region, node.descriptor().pixel)?;
-        producer.produce(region, &mut buffer.as_tile_mut()?)?;
+        let mut tile = buffer.as_tile_mut()?;
+        context
+            .cancel
+            .scope(|| producer.produce(region, &mut tile))?;
         return Ok(Arc::new(buffer));
     }
 
@@ -496,7 +511,10 @@ fn produce_uncached(node: &Arc<Node>, region: Region, context: &Context) -> Resu
     }
 
     let mut output = TileBuf::zeroed(region, node.descriptor().pixel)?;
-    op.compute(&tiles, &mut output.as_tile_mut()?)?;
+    // In the run's cancel scope, so ops' own checkpoints stop mid-tile
+    // (ADR-0021); this may run on a pool thread.
+    let mut tile = output.as_tile_mut()?;
+    context.cancel.scope(|| op.compute(&tiles, &mut tile))?;
     Ok(Arc::new(output))
 }
 

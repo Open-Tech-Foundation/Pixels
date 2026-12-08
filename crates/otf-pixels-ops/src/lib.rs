@@ -53,6 +53,7 @@
 
 mod adjust;
 mod affine;
+mod blur;
 mod composite;
 mod convert;
 mod convolve;
@@ -70,6 +71,7 @@ mod trim;
 
 pub use adjust::{EnsureAlpha, Gamma, Greyscale, Linear, Negate, Recomb, Threshold, Tint};
 pub use affine::{Affine, AffineOptions};
+pub use blur::GaussianBlur;
 pub use composite::{Blend, Composite, Placement};
 pub use convert::ConvertFormat;
 pub use convolve::{Convolve, Kernel};
