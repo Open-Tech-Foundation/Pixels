@@ -131,10 +131,12 @@ use otf_pixels_core::{BufferSource, Op, Prefixed, Producer, TileBuf};
 use std::sync::Arc;
 
 mod diff;
+mod image_hash;
 mod metadata;
 mod premultiply;
 mod thumbhash;
 pub use diff::{DiffOptions, ImageDiff};
+pub use image_hash::{HashAlgorithm, ImageHash};
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
 pub use premultiply::{ChannelOrder, PremultipliedPixels};
 
@@ -1944,6 +1946,29 @@ impl Image {
                 output,
             )?,
         })
+    }
+
+    /// A 64-bit perceptual hash of this pipeline's result, for finding
+    /// duplicate and near-duplicate images: compare two with
+    /// [`ImageHash::distance`] (0 same, under about 10 near-duplicates,
+    /// around 32 unrelated). `algorithm` picks aHash, dHash or pHash as
+    /// Python's `imagehash` defines them, in its bit order and hex form. A
+    /// terminal: it runs the pipeline, first frame of an animation.
+    ///
+    /// # Errors
+    ///
+    /// As [`Output::bytes`].
+    pub fn image_hash(&self, algorithm: HashAlgorithm) -> Result<ImageHash> {
+        let (width, height) = algorithm.size();
+        let grey = self
+            .clone()
+            .first_frame()
+            .to_srgb()
+            .to_pixel_format(PixelFormat::Gray8)
+            .resize(width, height)
+            .output(Format::Raw, EncodeOptions::default())
+            .bytes()?;
+        Ok(image_hash::hash(algorithm, &grey))
     }
 
     /// A [ThumbHash](https://evanw.github.io/thumbhash/) of this pipeline's

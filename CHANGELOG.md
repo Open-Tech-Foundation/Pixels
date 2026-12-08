@@ -7,6 +7,12 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Perceptual hashes: `Image::image_hash(HashAlgorithm)` gives a 64-bit
+  aHash, dHash or pHash (the default) as Python's `imagehash` defines them,
+  in its bit order and hex form (`ImageHash::to_hex`/`from_hex`), and
+  `ImageHash::distance` compares two by Hamming distance, for finding
+  duplicate and near-duplicate images. All 12 reference hashes (3 hashes ×
+  4 images) match `imagehash` 4.3.2 exactly.
 - Colour space reporting. `Image::colour_space()` names the space the
   pipeline's pixels are in (sRGB, Display P3, Rec.2020, Adobe RGB, or
   other) from the ICC profile they carry or the encoding the source stated;

@@ -44,6 +44,9 @@ implementation detail and may change without notice.
   `Image::from_linear_premultiplied` convert to and from 8-bit RGBA/BGRA
   premultiplied in linear light (sRGB of linear × alpha; not sRGB × alpha),
   the form otf-2d-engine samples and writes.
+- Perceptual hashes: `Image::image_hash` gives `imagehash`'s aHash, dHash
+  or pHash (64-bit, same hex form); `ImageHash::distance` is the Hamming
+  distance.
 - Placeholders: `Image::thumbhash()` returns a ThumbHash (about 25 bytes,
   matching the reference implementation's) of the result scaled to fit
   100×100; `Image::from_thumbhash` decodes one to an RGBA8 image whose
