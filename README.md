@@ -101,6 +101,7 @@ PDF, Typeset) do. Every codec is on by default; for a smaller build, use
 | --- | --- |
 | `png`, `gif`, `tiff`, `webp`, `avif`, `jxl`, `raw` | Each codec on its own |
 | `jpeg` | JPEG, baseline and progressive |
+| `draw` (off by default) | Drawing over images with [2D-Engine](https://github.com/Open-Tech-Foundation/2D-Engine): `Image::draw`, `Image::create` |
 
 ## Formats
 
@@ -130,6 +131,7 @@ The format is identified from the file's first bytes, never from its name.
 | Animation (open with `OpenOptions::with_animated(true)`; every op applies to each frame) | `frame_count`, `first_frame`, `frame`, `into_strip`, `with_loop_count`, `with_frame_duration(s)`, `OpenOptions::with_frames` |
 | Compare and fingerprint | `diff` (pixelmatch-compatible visual diff), `image_hash` (aHash, dHash, pHash; `imagehash`-compatible), `thumbhash` / `from_thumbhash` placeholders |
 | Interop | `to_linear_premultiplied` / `from_linear_premultiplied` (2D-Engine's premultiplied RGBA/BGRA), `read_jpeg_header` (incl. CMYK, for embedding JPEGs unchanged) |
+| Drawing (`draw` feature: shapes, text, images and shadows from any 2D-Engine scene, rendered tile by tile) | `draw(scene, DrawPlacement)`, `Image::create`, `DrawScene`, `DrawImages` |
 | Output | `output(format, options)` then `bytes()` or `write(sink)` |
 
 Chaining never fails: an error is carried to `bytes()` or `write()` and

@@ -131,11 +131,15 @@ use otf_pixels_core::{BufferSource, Op, Prefixed, Producer, TileBuf};
 use std::sync::Arc;
 
 mod diff;
+#[cfg(feature = "draw")]
+pub mod draw;
 mod image_hash;
 mod metadata;
 mod premultiply;
 mod thumbhash;
 pub use diff::{DiffOptions, ImageDiff};
+#[cfg(feature = "draw")]
+pub use draw::{DrawImages, DrawPlacement, DrawScene};
 pub use image_hash::{HashAlgorithm, ImageHash};
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
 pub use premultiply::{ChannelOrder, PremultipliedPixels};
