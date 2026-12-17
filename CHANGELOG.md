@@ -6,6 +6,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Minimum Rust is now 1.98.1**, as for the other OTF graphics crates
+  (2D-Engine, Fonts, PDF, Typeset); CI's MSRV job checks it with every
+  feature on. Nested `if let`s that 1.85 needed are now let chains.
+  Clippy's `chunks_exact_to_as_chunks`, newly active at this MSRV, is
+  allowed: rewriting the constant-size pixel loops would change the hot
+  codec loops for style alone.
+
 ### Fixed
 - Clippy 1.100's `needless_range_loop` in the JPEG XL edge-preserving
   filter, which failed CI.

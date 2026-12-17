@@ -51,7 +51,7 @@ impl<'a> BitReader<'a> {
     /// Whether the reader sits exactly on a byte boundary.
     #[must_use]
     pub fn is_byte_aligned(&self) -> bool {
-        self.pos % 8 == 0
+        self.pos.is_multiple_of(8)
     }
 
     /// The current position in whole bytes — only meaningful when byte-aligned.

@@ -18,13 +18,13 @@ impl BitWriter {
     pub fn f(&mut self, n: u32, value: u32) {
         for i in (0..n).rev() {
             let bit = (value >> i) & 1;
-            if self.bits % 8 == 0 {
+            if self.bits.is_multiple_of(8) {
                 self.out.push(0);
             }
-            if bit == 1 {
-                if let Some(last) = self.out.last_mut() {
-                    *last |= 0x80 >> (self.bits % 8);
-                }
+            if bit == 1
+                && let Some(last) = self.out.last_mut()
+            {
+                *last |= 0x80 >> (self.bits % 8);
             }
             self.bits += 1;
         }
@@ -38,14 +38,14 @@ impl BitWriter {
     /// `trailing_bits()` (§5.3.4): a one, then zeros to a byte boundary.
     pub fn trailing_bits(&mut self) {
         self.f(1, 1);
-        while self.bits % 8 != 0 {
+        while !self.bits.is_multiple_of(8) {
             self.f(1, 0);
         }
     }
 
     /// `byte_alignment()`: zeros to a byte boundary.
     pub fn byte_alignment(&mut self) {
-        while self.bits % 8 != 0 {
+        while !self.bits.is_multiple_of(8) {
             self.f(1, 0);
         }
     }

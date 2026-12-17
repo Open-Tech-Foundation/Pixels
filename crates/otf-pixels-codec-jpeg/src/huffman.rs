@@ -180,10 +180,10 @@ impl HuffmanEncoder {
         for length in 1..=16_usize {
             let count = usize::from(*counts.get(length - 1).unwrap_or(&0));
             for step in 0..count {
-                if let Some(&symbol) = values.get(index + step) {
-                    if let Some(slot) = codes.get_mut(symbol as usize) {
-                        *slot = (code, length as u8);
-                    }
+                if let Some(&symbol) = values.get(index + step)
+                    && let Some(slot) = codes.get_mut(symbol as usize)
+                {
+                    *slot = (code, length as u8);
                 }
                 code = code.wrapping_add(1);
             }

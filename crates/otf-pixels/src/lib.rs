@@ -1927,13 +1927,13 @@ impl Image {
             ));
         }
         let (width, height) = (first.width as usize, first.height as usize);
-        if let Some(mask) = &options.ignore_mask {
-            if mask.len() != width * height {
-                return Err(PixelsError::invalid_argument(
-                    "ignore_mask",
-                    format!("{} bytes for {} pixels", mask.len(), width * height),
-                ));
-            }
+        if let Some(mask) = &options.ignore_mask
+            && mask.len() != width * height
+        {
+            return Err(PixelsError::invalid_argument(
+                "ignore_mask",
+                format!("{} bytes for {} pixels", mask.len(), width * height),
+            ));
         }
         let mut output = vec![0; one.len()];
         let counts = diff::compare(&one, &two, &mut output, width, height, options);

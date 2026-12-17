@@ -858,10 +858,10 @@ impl<S: Source> Engine<S> {
                 let Some(component) = self.frame.components.get(scanned.index) else {
                     continue;
                 };
-                if let Some(slot) = latched.get_mut(scanned.index) {
-                    if slot.is_none() {
-                        *slot = self.quant.get(component.quant as usize).copied();
-                    }
+                if let Some(slot) = latched.get_mut(scanned.index)
+                    && slot.is_none()
+                {
+                    *slot = self.quant.get(component.quant as usize).copied();
                 }
             }
             let tables = Tables {

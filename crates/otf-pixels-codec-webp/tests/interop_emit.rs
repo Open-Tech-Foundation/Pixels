@@ -153,7 +153,7 @@ fn emit_animations_for_external_verification() {
 /// lossy files carry a real `ALPH` chunk rather than an opaque one dropped.
 fn with_varying_alpha(mut raster: Vec<u8>, format: PixelFormat) -> Vec<u8> {
     let channels = format.channels();
-    if channels % 2 == 0 {
+    if channels.is_multiple_of(2) {
         for (i, pixel) in raster.chunks_exact_mut(channels).enumerate() {
             pixel[channels - 1] = (i * 7 % 256) as u8;
         }

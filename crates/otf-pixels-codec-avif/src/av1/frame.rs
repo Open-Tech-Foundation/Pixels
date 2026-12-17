@@ -833,11 +833,10 @@ fn parse_segmentation(r: &mut BitReader<'_>) -> Result<Segmentation> {
             if let (Some(en), Some(dat)) = (
                 seg.feature_enabled.get_mut(segment),
                 seg.feature_data.get_mut(segment),
-            ) {
-                if let (Some(e), Some(d)) = (en.get_mut(feature), dat.get_mut(feature)) {
-                    *e = feature_enabled;
-                    *d = clipped;
-                }
+            ) && let (Some(e), Some(d)) = (en.get_mut(feature), dat.get_mut(feature))
+            {
+                *e = feature_enabled;
+                *d = clipped;
             }
         }
     }

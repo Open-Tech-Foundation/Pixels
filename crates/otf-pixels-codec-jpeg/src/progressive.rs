@@ -469,10 +469,10 @@ fn ac_refine<S: Source>(
                 }
                 k += 1;
             }
-            if value != 0 {
-                if let Some(slot) = block.get_mut(k) {
-                    *slot = value;
-                }
+            if value != 0
+                && let Some(slot) = block.get_mut(k)
+            {
+                *slot = value;
             }
             k += 1;
         }
@@ -481,10 +481,10 @@ fn ac_refine<S: Source>(
     if state.eob_run > 0 {
         // Inside an end-of-band run only the correction bits remain.
         while k <= state.end {
-            if let Some(coefficient) = block.get_mut(k) {
-                if *coefficient != 0 {
-                    refine(reader, coefficient, positive, negative)?;
-                }
+            if let Some(coefficient) = block.get_mut(k)
+                && *coefficient != 0
+            {
+                refine(reader, coefficient, positive, negative)?;
             }
             k += 1;
         }

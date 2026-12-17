@@ -308,10 +308,10 @@ fn update_cdf(cdf: &mut [u16], symbol: usize, n: usize) {
         // updated stays within [0, 1<<15], so the cast never truncates.
         *slot = updated as u16;
     }
-    if let Some(counter) = cdf.get_mut(n) {
-        if *counter < 32 {
-            *counter += 1;
-        }
+    if let Some(counter) = cdf.get_mut(n)
+        && *counter < 32
+    {
+        *counter += 1;
     }
 }
 

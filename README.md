@@ -93,7 +93,8 @@ the Open Tech Foundation's server JavaScript runtime, builds its image module on
 cargo add otf-pixels
 ```
 
-Requires Rust 1.85+. Every codec is on by default; for a smaller build, use
+Requires Rust 1.98.1+, as the other OTF graphics crates (2D-Engine, Fonts,
+PDF, Typeset) do. Every codec is on by default; for a smaller build, use
 `default-features = false` and enable only the formats you need.
 
 | Feature | Format |

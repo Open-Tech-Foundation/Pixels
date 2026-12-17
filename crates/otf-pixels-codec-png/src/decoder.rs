@@ -804,7 +804,7 @@ impl<S: Source> Streaming<S> {
 
 /// Parse a `PLTE` payload into RGB triples.
 fn parse_plte(data: &[u8]) -> Result<Vec<[u8; 3]>> {
-    if data.len() % 3 != 0 || data.is_empty() {
+    if !data.len().is_multiple_of(3) || data.is_empty() {
         return Err(PixelsError::malformed(
             "png",
             format!("PLTE length {} is not a positive multiple of 3", data.len()),
@@ -1239,10 +1239,10 @@ impl<S: Source + std::fmt::Debug> Decoder for PngDecoder<S> {
 
         // The checksum and IEND follow the last scanline, so the stream is
         // only fully verified once it has been read to its end.
-        if self.row == self.descriptor.height {
-            if let Some(stream) = self.stream.as_mut() {
-                stream.finalize()?;
-            }
+        if self.row == self.descriptor.height
+            && let Some(stream) = self.stream.as_mut()
+        {
+            stream.finalize()?;
         }
         Ok(())
     }

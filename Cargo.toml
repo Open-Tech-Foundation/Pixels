@@ -17,7 +17,7 @@ members = [
 [workspace.package]
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.98.1"
 license = "Apache-2.0"
 repository = "https://github.com/Open-Tech-Foundation/Pixels"
 authors = ["The OpenTF Authors"]
@@ -49,6 +49,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "warn"
+# Newly active at rust-version 1.88+ (as_chunks). The pixel loops use
+# runtime-sized `chunks_exact` alongside the constant ones, and rewriting
+# the constant ones changes the hot codec loops for style alone.
+chunks_exact_to_as_chunks = "allow"
 
 [profile.release]
 opt-level = 3
