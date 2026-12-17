@@ -55,10 +55,11 @@ impl Plane {
 
     /// Set the sample at `(x, y)`; out-of-range writes are dropped.
     pub fn set(&mut self, x: usize, y: usize, value: u16) {
-        if x < self.width && y < self.height {
-            if let Some(slot) = self.data.get_mut(y * self.width + x) {
-                *slot = value;
-            }
+        if x < self.width
+            && y < self.height
+            && let Some(slot) = self.data.get_mut(y * self.width + x)
+        {
+            *slot = value;
         }
     }
 

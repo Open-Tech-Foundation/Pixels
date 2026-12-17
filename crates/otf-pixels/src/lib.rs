@@ -131,11 +131,15 @@ use otf_pixels_core::{BufferSource, Op, Prefixed, Producer, TileBuf};
 use std::sync::Arc;
 
 mod diff;
+#[cfg(feature = "draw")]
+pub mod draw;
 mod image_hash;
 mod metadata;
 mod premultiply;
 mod thumbhash;
 pub use diff::{DiffOptions, ImageDiff};
+#[cfg(feature = "draw")]
+pub use draw::{DrawImages, DrawPlacement, DrawScene};
 pub use image_hash::{HashAlgorithm, ImageHash};
 pub use metadata::{ChannelStats, SourceMetadata, Stats};
 pub use premultiply::{ChannelOrder, PremultipliedPixels};
@@ -1927,13 +1931,13 @@ impl Image {
             ));
         }
         let (width, height) = (first.width as usize, first.height as usize);
-        if let Some(mask) = &options.ignore_mask {
-            if mask.len() != width * height {
-                return Err(PixelsError::invalid_argument(
-                    "ignore_mask",
-                    format!("{} bytes for {} pixels", mask.len(), width * height),
-                ));
-            }
+        if let Some(mask) = &options.ignore_mask
+            && mask.len() != width * height
+        {
+            return Err(PixelsError::invalid_argument(
+                "ignore_mask",
+                format!("{} bytes for {} pixels", mask.len(), width * height),
+            ));
         }
         let mut output = vec![0; one.len()];
         let counts = diff::compare(&one, &two, &mut output, width, height, options);

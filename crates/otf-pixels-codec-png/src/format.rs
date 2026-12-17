@@ -765,7 +765,7 @@ pub fn unfilter(filter: Filter, current: &mut [u8], previous: &[u8], stride: usi
         Filter::Paeth => {
             // Every stride PNG can produce has a whole-pixel version, and a
             // real scanline is always a whole number of pixels.
-            if current.len() % stride.max(1) == 0 {
+            if current.len().is_multiple_of(stride.max(1)) {
                 let done = match stride {
                     1 => paeth_pixels::<1>(current, previous),
                     2 => paeth_pixels::<2>(current, previous),

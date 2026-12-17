@@ -446,10 +446,10 @@ impl State {
                 }
                 // Full-resolution chroma is kept only until it is averaged
                 // down, which is why it lives in scratch rather than a plane.
-                if let Some(slot) = self.chroma_full.get_mut((y * stride + x) * 2..) {
-                    if let Some(pair) = slot.get_mut(..2) {
-                        pair.copy_from_slice(&[ycbcr[1], ycbcr[2]]);
-                    }
+                if let Some(slot) = self.chroma_full.get_mut((y * stride + x) * 2..)
+                    && let Some(pair) = slot.get_mut(..2)
+                {
+                    pair.copy_from_slice(&[ycbcr[1], ycbcr[2]]);
                 }
             }
         }
@@ -603,10 +603,10 @@ fn encode_block(
     }
     // A trailing run of zeros is collapsed into one end-of-block code, which
     // is where most of JPEG's compression comes from.
-    if run > 0 {
-        if let Some((code, length)) = ac.code(0x00) {
-            writer.write(code, length);
-        }
+    if run > 0
+        && let Some((code, length)) = ac.code(0x00)
+    {
+        writer.write(code, length);
     }
 }
 

@@ -175,9 +175,9 @@ impl Deblock<'_> {
         // Every block in this subset is intra, so the parenthesis is always true
         // and the test reduces to "this is a transform edge".
         let is_tx_edge = if pass == 0 {
-            xp % tx_w == 0
+            xp.is_multiple_of(tx_w)
         } else {
-            yp % tx_h == 0
+            yp.is_multiple_of(tx_h)
         };
         if !is_tx_edge {
             return;

@@ -60,14 +60,14 @@ jobs:
       - run: tsr features
 
   msrv:
-    name: msrv (1.85)
+    name: msrv (1.98.1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-tsr
-      # The task installs 1.85 itself, so it runs the same way locally.
+      # The task installs 1.98.1 itself, so it runs the same way locally.
       - run: tsr msrv
 
   interop:

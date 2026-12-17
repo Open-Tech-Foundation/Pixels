@@ -51,8 +51,12 @@ fn source(width: u32, height: u32, format: PixelFormat) -> (ImageDescriptor, Vec
             let y = (i / row_bytes) as u32;
             // A gradient, a checker and a fine stripe superimposed.
             let gradient = (x * 255 / row_bytes.max(1) as u32) as u8;
-            let checker = if ((x / 8) + (y / 8)) % 2 == 0 { 40 } else { 0 };
-            let stripe = if x % 3 == 0 { 25 } else { 0 };
+            let checker = if ((x / 8) + (y / 8)).is_multiple_of(2) {
+                40
+            } else {
+                0
+            };
+            let stripe = if x.is_multiple_of(3) { 25 } else { 0 };
             gradient.wrapping_add(checker).wrapping_add(stripe)
         })
         .collect();

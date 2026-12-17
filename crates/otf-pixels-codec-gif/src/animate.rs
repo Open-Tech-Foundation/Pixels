@@ -492,11 +492,11 @@ fn dither(rgb: &[u8], drawn: &[bool], width: usize, palette: &Palette, strength:
         }
         let (x, last_column) = (i % width, i % width + 1 == width);
         let mut spread = |at: Option<usize>, weight: f32| {
-            if let Some(j) = at.filter(|&j| drawn.get(j).copied().unwrap_or(false)) {
-                if let Some(e) = error.get_mut(j) {
-                    for (e, r) in e.iter_mut().zip(&residual) {
-                        *e += r * weight;
-                    }
+            if let Some(j) = at.filter(|&j| drawn.get(j).copied().unwrap_or(false))
+                && let Some(e) = error.get_mut(j)
+            {
+                for (e, r) in e.iter_mut().zip(&residual) {
+                    *e += r * weight;
                 }
             }
         };

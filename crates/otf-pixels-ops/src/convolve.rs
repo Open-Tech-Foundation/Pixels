@@ -64,7 +64,7 @@ impl Kernel {
                 format!("kernel {width}x{height} is empty"),
             ));
         }
-        if width % 2 == 0 || height % 2 == 0 {
+        if width.is_multiple_of(2) || height.is_multiple_of(2) {
             // An even kernel has no centre tap, so "the pixel this output
             // corresponds to" is ambiguous and the image shifts by half a
             // pixel. Refusing is better than picking a convention silently.

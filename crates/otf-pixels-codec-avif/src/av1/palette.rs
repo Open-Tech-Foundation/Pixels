@@ -82,10 +82,10 @@ pub fn color_context(
         *o = i as u8;
     }
     let mut add = |idx: Option<u8>, weight: u32| {
-        if let Some(v) = idx {
-            if let Some(s) = scores.get_mut(usize::from(v)) {
-                *s += weight;
-            }
+        if let Some(v) = idx
+            && let Some(s) = scores.get_mut(usize::from(v))
+        {
+            *s += weight;
         }
     };
     add(left, 2);

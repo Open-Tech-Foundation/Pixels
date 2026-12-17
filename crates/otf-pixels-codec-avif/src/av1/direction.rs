@@ -69,10 +69,10 @@ impl Edge {
     /// Set the sample at signed index `i`; out-of-range writes are dropped.
     pub fn set(&mut self, i: isize, value: i32) {
         let idx = i + Self::OFF;
-        if let Ok(u) = usize::try_from(idx) {
-            if let Some(slot) = self.data.get_mut(u) {
-                *slot = value;
-            }
+        if let Ok(u) = usize::try_from(idx)
+            && let Some(slot) = self.data.get_mut(u)
+        {
+            *slot = value;
         }
     }
 }

@@ -6,6 +6,43 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
+### Added
+- Drawing over images, behind the new `draw` feature (off by default), on
+  2D-Engine 0.4 (`otf-2d-engine-scene`, `-cpu`, `-geom`, `-color`),
+  following 2D-Engine Doc 05 §5. `Image::draw(scene, placement)` renders
+  any 2D-Engine `Scene` over the image tile by tile: each tile renders
+  only its window of the scene through 0.4's render origin (D-98), so
+  memory is bounded by the tiles in flight and the output is byte for
+  byte a render of the whole image at once. The scene composites
+  source-over in its own blend space (D-100): sRGB scenes (what
+  `otf-2d-engine-draw` and Typeset build) blend in sRGB, as browsers do;
+  linear-light scenes in linear light. Metadata, the profile and animation
+  are kept, grey becomes colour, and an image without alpha stays without
+  it. Cancellation is checked for every tile.
+- `DrawPlacement`, wrapping 2D-Engine's `Affine`: `at(x, y)` in pixels,
+  `scaled(dpi, unit)` for a scene in points, millimetres or CSS pixels,
+  and `transform(affine)`. Identity by default; a non-finite or
+  non-invertible transform, a logical unit or a unit that is not the
+  scene's is `InvalidArgument`.
+- `DrawScene` carries the fonts and images a scene names: fonts from the
+  caller's `Vec<Font>` or `Collection`, checked face by face against the
+  scene's record (D-97), so fonts in another order fail instead of drawing
+  wrong glyphs; images from `DrawImages` (decoded Pixels images,
+  premultiplied for the scene's blend space) or the caller's own
+  `ImageSource`.
+- `Image::create(width, height, background)`: a blank image to draw on,
+  made tile by tile, never held whole.
+
+### Changed
+- **Minimum Rust is now 1.98.1**, as for the other OTF graphics crates
+  (2D-Engine, Fonts, PDF, Typeset); CI's MSRV job checks it with every
+  feature on. Nested `if let`s that 1.85 needed are now let chains.
+  Clippy's `chunks_exact_to_as_chunks`, newly active at this MSRV, is
+  allowed: rewriting the constant-size pixel loops would change the hot
+  codec loops for style alone.
+
 ### Fixed
 - Clippy 1.100's `needless_range_loop` in the JPEG XL edge-preserving
   filter, which failed CI.

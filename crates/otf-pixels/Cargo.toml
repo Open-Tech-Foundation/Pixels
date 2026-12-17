@@ -25,6 +25,10 @@ otf-pixels-codec-tiff = { workspace = true, optional = true }
 otf-pixels-codec-webp = { workspace = true, optional = true }
 otf-pixels-codec-avif = { workspace = true, optional = true }
 otf-pixels-codec-jxl = { workspace = true, optional = true }
+otf-2d-engine-color = { workspace = true, optional = true }
+otf-2d-engine-cpu = { workspace = true, optional = true }
+otf-2d-engine-geom = { workspace = true, optional = true }
+otf-2d-engine-scene = { workspace = true, optional = true }
 
 [features]
 default = ["raw", "png", "gif", "jpeg", "tiff", "webp", "avif", "jxl"]
@@ -51,6 +55,15 @@ webp = ["dep:otf-pixels-codec-webp"]
 avif = ["dep:otf-pixels-codec-avif"]
 # JPEG XL, owned outright (ADR-0019). Encode only for now: lossless Modular.
 jxl = ["dep:otf-pixels-codec-jxl"]
+# Drawing over images: any 2D-Engine scene rendered tile by tile
+# (`Image::draw`), and blank images to draw on (`Image::create`). Off by
+# default.
+draw = [
+    "dep:otf-2d-engine-color",
+    "dep:otf-2d-engine-cpu",
+    "dep:otf-2d-engine-geom",
+    "dep:otf-2d-engine-scene",
+]
 
 [dev-dependencies]
 # Benchmark comparisons only (ROADMAP M4 exit criterion). These never enter the
@@ -60,6 +73,10 @@ image = { version = "0.25", default-features = false }
 fast_image_resize = "6"
 # The frame-protocol test doubles (`testing::read_frames`).
 otf-pixels-core = { workspace = true, features = ["testing"] }
+# The `draw` tests: text and shapes built as a drawing, set in the bundled
+# Noto Sans (SIL OFL), so no font file is checked in here.
+otf-2d-engine-draw = "0.4"
+otf-fonts-bundled = "0.7"
 
 [[bench]]
 name = "ops"

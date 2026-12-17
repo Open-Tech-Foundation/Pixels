@@ -865,17 +865,17 @@ impl TileState {
             // Row above (y == -1) valid where x < sbWidth4; column left (x == -1)
             // valid where y < sbHeight4. Indices carry a +1 border.
             for x in -1_isize..=sb_w {
-                if x < sb_width4 {
-                    if let Some(slot) = grid.get_mut(bd_index(stride, -1, x)) {
-                        *slot = 1;
-                    }
+                if x < sb_width4
+                    && let Some(slot) = grid.get_mut(bd_index(stride, -1, x))
+                {
+                    *slot = 1;
                 }
             }
             for y in -1_isize..=sb_h {
-                if y < sb_height4 {
-                    if let Some(slot) = grid.get_mut(bd_index(stride, y, -1)) {
-                        *slot = 1;
-                    }
+                if y < sb_height4
+                    && let Some(slot) = grid.get_mut(bd_index(stride, y, -1))
+                {
+                    *slot = 1;
                 }
             }
             if let Some(slot) = grid.get_mut(bd_index(stride, sb_h, -1)) {
@@ -1332,10 +1332,11 @@ impl TileState {
         while i < base_r + bh4 {
             let mut j = base_c;
             while j < base_c + bw4 {
-                if i < self.mi_rows && j < self.mi_cols {
-                    if let Some(slot) = self.cdef_idx.get_mut(i * self.mi_cols + j) {
-                        *slot = value;
-                    }
+                if i < self.mi_rows
+                    && j < self.mi_cols
+                    && let Some(slot) = self.cdef_idx.get_mut(i * self.mi_cols + j)
+                {
+                    *slot = value;
                 }
                 j += cdef_size4;
             }
@@ -1568,10 +1569,10 @@ impl TileState {
 
         let unit_cols = self.lr.get(plane).map_or(0, |p| p.unit_cols);
         let idx = unit_row * unit_cols + unit_col;
-        if let Some(p) = self.lr.get_mut(plane) {
-            if let Some(t) = p.lr_type.get_mut(idx) {
-                *t = restoration_type;
-            }
+        if let Some(p) = self.lr.get_mut(plane)
+            && let Some(t) = p.lr_type.get_mut(idx)
+        {
+            *t = restoration_type;
         }
 
         if restoration_type == RESTORE_WIENER {
@@ -1579,10 +1580,10 @@ impl TileState {
                 Some(reference) => read_wiener_unit(dec, reference, plane != 0)?,
                 None => return Ok(()),
             };
-            if let Some(p) = self.lr.get_mut(plane) {
-                if let Some(slot) = p.wiener.get_mut(idx) {
-                    *slot = coeffs;
-                }
+            if let Some(p) = self.lr.get_mut(plane)
+                && let Some(slot) = p.wiener.get_mut(idx)
+            {
+                *slot = coeffs;
             }
         } else if restoration_type == RESTORE_SGRPROJ {
             let (set, xqd) = match self.ref_sgr_xqd.get_mut(plane) {
@@ -1739,7 +1740,7 @@ impl TileState {
 
     /// The neighbour palette cache for `plane` at `(r, c)` (`get_palette_cache`).
     fn palette_cache_for(&self, plane: usize, r: usize, c: usize) -> Vec<u16> {
-        let above = if self.avail_u(r) && (r * MI_SIZE) % 64 != 0 {
+        let above = if self.avail_u(r) && !(r * MI_SIZE).is_multiple_of(64) {
             let n = self.palette_size_at(plane, r - 1, c) as usize;
             self.palette_colors_at(plane, r - 1, c, n)
         } else {
@@ -2499,10 +2500,10 @@ impl TileState {
                 let sub_row = ((y4 + dy) as isize) & mask_y;
                 let sub_col = ((x4 + dx) as isize) & mask_x;
                 self.set_block_decoded(plane, sub_row, sub_col);
-                if let Some(grid) = self.lf_tx_sizes.get_mut(plane) {
-                    if let Some(cell) = grid.get_mut((y4 + dy) * self.mi_cols + (x4 + dx)) {
-                        *cell = tx_index;
-                    }
+                if let Some(grid) = self.lf_tx_sizes.get_mut(plane)
+                    && let Some(cell) = grid.get_mut((y4 + dy) * self.mi_cols + (x4 + dx))
+                {
+                    *cell = tx_index;
                 }
             }
         }
@@ -2942,10 +2943,8 @@ impl TileState {
                 }
                 // UVModes keeps the previous value where this block codes no
                 // chroma: a later chroma block's filter type reads it.
-                if has_chroma {
-                    if let Some(v) = self.uv_modes.get_mut(idx) {
-                        *v = uv_mode as u8;
-                    }
+                if has_chroma && let Some(v) = self.uv_modes.get_mut(idx) {
+                    *v = uv_mode as u8;
                 }
                 if let Some(v) = self.skips.get_mut(idx) {
                     *v = u8::from(skip);

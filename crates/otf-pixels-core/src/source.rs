@@ -360,10 +360,10 @@ impl DecodedSource {
                 .window
                 .lock()
                 .map_err(|_| PixelsError::graph("source window was poisoned"))?;
-            if let Some((covered, buffer)) = &*window {
-                if covered.contains(region) {
-                    return Ok(Arc::clone(buffer));
-                }
+            if let Some((covered, buffer)) = &*window
+                && covered.contains(region)
+            {
+                return Ok(Arc::clone(buffer));
             }
         }
         // Decode full-width bands: a forward-only stream produces whole rows
@@ -388,10 +388,10 @@ impl Producer for DecodedSource {
         if let Ok(mut slot) = self.cancel.lock() {
             slot.clone_from(cancel);
         }
-        if let Ok(mut state) = self.state.lock() {
-            if let DecodeState::Reading { decoder, .. } = &mut *state {
-                decoder.set_cancel(cancel.clone());
-            }
+        if let Ok(mut state) = self.state.lock()
+            && let DecodeState::Reading { decoder, .. } = &mut *state
+        {
+            decoder.set_cancel(cancel.clone());
         }
     }
 

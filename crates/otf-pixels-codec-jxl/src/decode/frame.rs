@@ -214,10 +214,10 @@ pub fn decode(
         otf_pixels_core::Cancel::checkpoint()?;
         let pos = (i % lf_cols as usize, i / lf_cols as usize);
         sections.with(1 + i, |r| {
-            if let (Some(state), Some(global)) = (vardct.as_mut(), vardct_global.as_ref()) {
-                if lf_frame.is_none() {
-                    state.decode_lf_group(r, global, tree.as_ref(), i, pos)?;
-                }
+            if let (Some(state), Some(global)) = (vardct.as_mut(), vardct_global.as_ref())
+                && lf_frame.is_none()
+            {
+                state.decode_lf_group(r, global, tree.as_ref(), i, pos)?;
             }
             gimage.decode_group(
                 r,
