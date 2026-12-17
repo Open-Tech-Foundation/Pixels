@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
 ### Added
 - Drawing over images, behind the new `draw` feature (off by default), on
   2D-Engine 0.4 (`otf-2d-engine-scene`, `-cpu`, `-geom`, `-color`),
