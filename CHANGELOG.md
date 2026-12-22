@@ -23,6 +23,11 @@ versioning: [SemVer](https://semver.org/).
   whole render, and the social card composes gradient, shadow, image and
   wrapped text over a blank canvas.
 
+### Fixed
+- `Image::draw` over an image with alpha gave wrong alpha wherever the
+  scene was translucent: antialiased edges over a transparent canvas came
+  out fully opaque. Images without alpha were not affected.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

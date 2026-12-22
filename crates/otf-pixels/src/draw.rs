@@ -619,7 +619,9 @@ fn over(paint: [u8; 4], below: [f32; 4], space: BlendSpace) -> [f32; 4] {
         return [0.0; 4];
     }
     let mut pixel = [0.0, 0.0, 0.0, out_alpha];
-    for (channel, (&painted, &under)) in pixel.iter_mut().zip(paint.iter().zip(below.iter())) {
+    // Colour only: alpha is already done, and is not divided by itself.
+    let colours = pixel.iter_mut().take(3);
+    for (channel, (&painted, &under)) in colours.zip(paint.iter().zip(below.iter())) {
         *channel = match space {
             BlendSpace::LinearLight => {
                 // The byte encodes the premultiplied linear value (D-32).
@@ -933,6 +935,29 @@ mod tests {
                 "{space:?}: {} for {expected}",
                 out[0]
             );
+        }
+    }
+
+    #[test]
+    fn painting_over_transparency_keeps_the_paints_alpha() {
+        for space in [BlendSpace::Srgb, BlendSpace::LinearLight] {
+            // Half-covered white: 128 premultiplied in sRGB, 188 as D-32
+            // stores linear light.
+            let level = premultiply(&[255, 255, 255, 128], space)[0];
+            let paint = [level, level, level, 128];
+            let half = 128.0 / 255.0;
+
+            let clear = over(paint, [0.0; 4], space);
+            assert!((clear[3] - half).abs() < 1e-6, "{space:?}: {clear:?}");
+            assert!((clear[0] - 1.0).abs() < 0.01, "{space:?}: {clear:?}");
+
+            let translucent = over(paint, [1.0, 1.0, 1.0, 0.5], space);
+            let expected = half + 0.5 * (1.0 - half);
+            assert!((translucent[3] - expected).abs() < 1e-6, "{space:?}");
+            assert!((translucent[0] - 1.0).abs() < 0.01, "{space:?}");
+
+            let opaque = over(paint, [0.0, 0.0, 0.0, 1.0], space);
+            assert!((opaque[3] - 1.0).abs() < 1e-6, "{space:?}: {opaque:?}");
         }
     }
 
