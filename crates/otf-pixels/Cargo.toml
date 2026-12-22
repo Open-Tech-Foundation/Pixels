@@ -78,6 +78,26 @@ otf-pixels-core = { workspace = true, features = ["testing"] }
 otf-2d-engine-draw = "0.4"
 otf-fonts-bundled = "0.7"
 
+[[example]]
+name = "text_watermark"
+path = "examples/text_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "image_watermark"
+path = "examples/image_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "tiled_watermark"
+path = "examples/tiled_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "social_card"
+path = "examples/social_card.rs"
+required-features = ["draw"]
+
 [[bench]]
 name = "ops"
 harness = false

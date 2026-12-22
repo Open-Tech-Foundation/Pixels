@@ -6,6 +6,23 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Runnable `draw` examples covering watermarks and composition, each with
+  E2E tests:
+  - `text_watermark <input> <output> [text]`: bold label with a shadow in
+    the bottom-right corner, sized to the image and shrunk to fit.
+  - `image_watermark <input> <logo> <output> [opacity]`: logo watermark
+    fitted to the bottom-right inside a rounded box with a soft shadow.
+  - `tiled_watermark <input> <output> [text]`: repeated semi-transparent
+    text tiled diagonally across the whole image.
+  - `social_card <output> [title] [subtitle] [logo]`: a 1200×630 card with
+    a gradient background, shadowed card, optional logo, wrapped title and
+    ellipsis-capable subtitle over `Image::create`.
+  The tests verify watermark placement stays inside its box, opacity 0 is a
+  no-op, rotated tiled text covers every quadrant and tiles identically to a
+  whole render, and the social card composes gradient, shadow, image and
+  wrapped text over a blank canvas.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

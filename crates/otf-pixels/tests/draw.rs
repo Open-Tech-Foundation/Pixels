@@ -478,6 +478,339 @@ fn a_page_in_points_lands_where_its_dpi_puts_it() {
 }
 
 #[test]
+fn a_text_watermark_lands_bottom_right_and_leaves_the_rest_untouched() {
+    let base = picture(false);
+    let before = raw(base.clone());
+    let fonts = fonts().clone();
+    let resources = Resources::fonts(&fonts);
+    let limits = draw::Limits::default();
+    let mut label = TextBox::new(
+        "© Pixels",
+        0.0,
+        0.0,
+        FontSpec {
+            weight: 700.0,
+            ..FontSpec::new("Noto Sans", 20.0)
+        },
+        Color::from_srgb8(255, 255, 255, 220),
+    );
+    let metrics = draw::measure_text(&label, &resources, &limits).unwrap();
+    let margin = 12.0;
+    label.x = WIDTH as f32 - margin - metrics.width;
+    label.y = HEIGHT as f32 - margin - metrics.height;
+
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = vec![Step::Text(label.clone())];
+    let mut scene = Scene::new();
+    draw::build(&drawing, &mut scene, &resources, &limits).unwrap();
+    let drawn = base.draw(
+        DrawScene::new(scene).with_fonts(fonts),
+        DrawPlacement::default(),
+    );
+    assert_eq!(
+        drawn.descriptor().unwrap(),
+        ImageDescriptor::new(WIDTH, HEIGHT, PixelFormat::Rgb8).unwrap()
+    );
+    let after = raw(drawn);
+    let at = |pixels: &[u8], x: u32, y: u32| {
+        let i = ((y * WIDTH + x) * 3) as usize;
+        pixels[i..i + 3].to_vec()
+    };
+    let mut changed_inside = 0;
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let inside = x as f32 >= label.x
+                && x as f32 <= label.x + metrics.width
+                && y as f32 >= label.y
+                && y as f32 <= label.y + metrics.height;
+            if at(&after, x, y) == at(&before, x, y) {
+                continue;
+            }
+            assert!(
+                inside,
+                "({x}, {y}) changed outside the watermark box at ({}, {})",
+                label.x, label.y
+            );
+            changed_inside += 1;
+        }
+    }
+    assert!(
+        changed_inside > 50,
+        "the watermark changed only {changed_inside} pixels"
+    );
+    assert_eq!(at(&after, 4, 4), at(&before, 4, 4));
+}
+
+#[test]
+fn an_image_watermark_lands_bottom_right_and_respects_opacity() {
+    let base = picture(false);
+    let before = raw(base.clone());
+    let mut images = DrawImages::new();
+    let logo = images.add(&sticker()).unwrap();
+    let sizes = vec![(32u32, 24u32)];
+    let (x, y, width, height) = (200.0, 132.0, 104.0, 56.0);
+    let render = |opacity: f32| {
+        let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+        drawing.steps = vec![Step::Image {
+            image: logo,
+            x,
+            y,
+            width,
+            height,
+            fit: Fit::Contain,
+            radius: Radius::All(12.0),
+            opacity,
+            sampling: Sampling::Bilinear,
+            tag: None,
+        }];
+        let mut scene = Scene::new();
+        draw::build(
+            &drawing,
+            &mut scene,
+            &Resources::images(&sizes),
+            &draw::Limits::default(),
+        )
+        .unwrap();
+        raw(base.clone().draw(
+            DrawScene::new(scene).with_images(images.clone()),
+            DrawPlacement::default(),
+        ))
+    };
+
+    let after = render(0.85);
+    let at = |pixels: &[u8], x: u32, y: u32| {
+        let i = ((y * WIDTH + x) * 3) as usize;
+        pixels[i..i + 3].to_vec()
+    };
+    let mut changed = 0;
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if at(&after, x, y) == at(&before, x, y) {
+                continue;
+            }
+            assert!(
+                (200..=304).contains(&x) && (132..=188).contains(&y),
+                "({x}, {y}) changed outside the logo box"
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed > 500, "the logo changed only {changed} pixels");
+    assert!(
+        render(0.0) == before,
+        "opacity 0 must leave the image as it was"
+    );
+}
+
+#[test]
+fn a_rotated_tiled_watermark_covers_the_image_and_tiles_identically() {
+    let base = picture(false);
+    let before = raw(base.clone());
+    let fonts = fonts().clone();
+    let resources = Resources::fonts(&fonts);
+    let limits = draw::Limits::default();
+    let template = TextBox {
+        style: Style {
+            stroke: Some(Stroke::new(Color::from_srgb8(15, 23, 42, 80), 1.0)),
+            ..Style::fill(Color::from_srgb8(255, 255, 255, 86))
+        },
+        ..TextBox::new(
+            "SAMPLE",
+            0.0,
+            0.0,
+            FontSpec {
+                weight: 700.0,
+                ..FontSpec::new("Noto Sans", 20.0)
+            },
+            Color::from_srgb8(255, 255, 255, 86),
+        )
+    };
+    let metrics = draw::measure_text(&template, &resources, &limits).unwrap();
+    let local_center = Point::new(
+        f64::from(metrics.width) / 2.0,
+        f64::from(metrics.height) / 2.0,
+    );
+    let angle = (-25.0_f64).to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let step_x = metrics.width + 48.0;
+    let step_y = metrics.height + 40.0;
+    let mut steps = Vec::new();
+    for row in -6..=6 {
+        let v = f64::from(row) * f64::from(step_y);
+        for column in -4..=4 {
+            let u = f64::from(column) * f64::from(step_x);
+            let target = Point::new(
+                f64::from(WIDTH) / 2.0 + (u * cos - v * sin),
+                f64::from(HEIGHT) / 2.0 + (u * sin + v * cos),
+            );
+            let mut tile = template.clone();
+            tile.style.transform = Affine::rotate_about(angle, local_center).then_translate(
+                Vec2::new(target.x - local_center.x, target.y - local_center.y),
+            );
+            steps.push(Step::Text(tile));
+        }
+    }
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = steps;
+    let mut scene = Scene::new();
+    draw::build(&drawing, &mut scene, &resources, &limits).unwrap();
+    let drawn = base.draw(
+        DrawScene::new(scene).with_fonts(fonts),
+        DrawPlacement::default(),
+    );
+    let after = raw(drawn.clone());
+    let at = |pixels: &[u8], x: u32, y: u32| {
+        let i = ((y * WIDTH + x) * 3) as usize;
+        pixels[i..i + 3].to_vec()
+    };
+    let mut quadrants = [0usize; 4];
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if at(&after, x, y) != at(&before, x, y) {
+                let index = usize::from(x >= WIDTH / 2) + 2 * usize::from(y >= HEIGHT / 2);
+                quadrants[index] += 1;
+            }
+        }
+    }
+    assert!(
+        quadrants.iter().all(|&count| count > 100),
+        "every quadrant needs watermark pixels: {quadrants:?}"
+    );
+    let (tiled, whole) = tiled_and_whole(&drawn);
+    assert!(
+        tiled == whole,
+        "tiled watermark differs from the whole render"
+    );
+}
+
+#[test]
+fn a_social_card_composes_gradient_shadow_image_and_wrapped_text() {
+    let width = 600u32;
+    let height = 315u32;
+    let fonts = fonts().clone();
+    let mut images = DrawImages::new();
+    let logo = images.add(&sticker()).unwrap();
+    let sizes = vec![(32u32, 24u32)];
+    let resources = Resources::images(&sizes).with_fonts(&fonts);
+    let limits = draw::Limits::default();
+
+    let mut background = Drawing::new(width as f32, height as f32);
+    background.steps = vec![Step::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: width as f32,
+        height: height as f32,
+        radius: Radius::None,
+        style: Style::fill(draw::Fill::Linear {
+            from: Point::new(0.0, 0.0),
+            to: Point::new(f64::from(width), f64::from(height)),
+            stops: vec![
+                draw::Stop::new(0.0, Color::from_srgb8(15, 23, 42, 255)),
+                draw::Stop::new(1.0, Color::from_srgb8(37, 99, 235, 255)),
+            ],
+            extend: draw::Extend::Pad,
+        }),
+    }];
+    let mut scene = Scene::new();
+    draw::build(&background, &mut scene, &resources, &limits).unwrap();
+
+    let mut builder = SceneBuilder::new(&mut scene);
+    builder.set_blend_space(BlendSpace::Srgb).unwrap();
+    let mut shadow = BoxShadow::new(
+        Rect::new(
+            36.0,
+            36.0,
+            f64::from(width) - 36.0,
+            f64::from(height) - 36.0,
+        ),
+        RectRadii::new(16.0, 16.0, 16.0, 16.0),
+    );
+    shadow.offset = Vec2::new(0.0, 9.0);
+    shadow.blur = 18.0;
+    builder
+        .box_shadow(
+            &shadow,
+            Affine::IDENTITY,
+            Color::from_srgb8(0, 0, 0, 96).into(),
+        )
+        .unwrap();
+    builder.finish().unwrap();
+
+    let mut foreground = Drawing::new(width as f32, height as f32);
+    foreground.steps = vec![
+        Step::Rect {
+            x: 36.0,
+            y: 36.0,
+            width: width as f32 - 72.0,
+            height: height as f32 - 72.0,
+            radius: Radius::All(16.0),
+            style: Style::fill(Color::from_srgb8(248, 250, 252, 255)),
+        },
+        Step::Image {
+            image: logo,
+            x: 58.0,
+            y: 58.0,
+            width: 48.0,
+            height: 48.0,
+            fit: Fit::Contain,
+            radius: Radius::All(12.0),
+            opacity: 1.0,
+            sampling: Sampling::Bilinear,
+            tag: None,
+        },
+        Step::Text(TextBox {
+            width: Some(300.0),
+            max_lines: Some(2),
+            ellipsis: true,
+            line_height: Some(1.15),
+            ..TextBox::new(
+                "Ship images that stream — tile by tile in Rust",
+                58.0,
+                132.0,
+                FontSpec {
+                    weight: 700.0,
+                    ..FontSpec::new("Noto Sans", 27.0)
+                },
+                Color::from_srgb8(15, 23, 42, 255),
+            )
+        }),
+    ];
+    draw::build(&foreground, &mut scene, &resources, &limits).unwrap();
+
+    let canvas = Image::create(width, height, Color::from_srgb8(15, 23, 42, 255)).unwrap();
+    let card = canvas.draw(
+        DrawScene::new(scene).with_fonts(fonts).with_images(images),
+        DrawPlacement::default(),
+    );
+    assert_eq!(
+        card.descriptor().unwrap(),
+        ImageDescriptor::new(width, height, PixelFormat::Rgb8).unwrap()
+    );
+    let pixels = raw(card);
+    let at = |x: u32, y: u32| {
+        let i = ((y * width + x) * 3) as usize;
+        pixels[i..i + 3].to_vec()
+    };
+    // The diagonal gradient changes across the exposed canvas edge.
+    assert_ne!(at(2, 2), at(width - 3, 2));
+    // The card face is flat near-white away from content.
+    assert_eq!(at(500, 80), [248, 250, 252]);
+    // The logo box contains its sticker colours.
+    assert_ne!(at(70, 70), [248, 250, 252]);
+    // Wrapped dark title text paints a clear number of dark pixels.
+    let mut dark = 0;
+    for y in 132..220 {
+        for x in 58..358 {
+            let pixel = at(x, y);
+            if pixel[0] < 80 && pixel[1] < 80 && pixel[2] < 100 {
+                dark += 1;
+            }
+        }
+    }
+    assert!(dark > 100, "wrapped title painted only {dark} dark pixels");
+}
+
+#[test]
 fn a_placement_scaled_for_another_unit_is_refused() {
     let blank = Image::create(100, 50, Color::from_srgb8(255, 255, 255, 255)).unwrap();
     let result = blank
