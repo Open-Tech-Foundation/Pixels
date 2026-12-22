@@ -38,12 +38,13 @@ otf-pixels-codec-tiff = { version = "0.8.0", path = "crates/otf-pixels-codec-tif
 otf-pixels-codec-webp = { version = "0.8.0", path = "crates/otf-pixels-codec-webp" }
 otf-compress = { version = "0.3.0", default-features = false, features = ["deflate", "lzw"] }
 otf-pixels-codec-raw = { version = "0.8.0", path = "crates/otf-pixels-codec-raw" }
-# The optional `draw` feature (2D-Engine Doc 05 §5). 0.4 is the first
-# release with the render origin (D-98) that tiled drawing needs.
-otf-2d-engine-color = "0.4"
-otf-2d-engine-cpu = "0.4"
-otf-2d-engine-geom = "0.4"
-otf-2d-engine-scene = "0.4"
+# The optional `draw` feature (2D-Engine Doc 05 §5). The scene types are part
+# of its public API, so these move together, with `otf-2d-engine-draw` and
+# `otf-fonts-bundled` in crates/otf-pixels.
+otf-2d-engine-color = "0.5"
+otf-2d-engine-cpu = "0.5"
+otf-2d-engine-geom = "0.5"
+otf-2d-engine-scene = "0.5"
 
 [workspace.lints.rust]
 missing_docs = "deny"

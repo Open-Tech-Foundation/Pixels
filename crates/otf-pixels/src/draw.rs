@@ -19,6 +19,24 @@
 //! taken as sRGB, whatever profile the image carries: the profile is kept on
 //! the output, the scene's colours are not converted into it.
 //!
+//! The scene is one **isolated group**, in the CSS and PDF sense: a layer's
+//! blend mode (multiply, screen, ...) mixes with what the scene itself drew
+//! beneath it, never with the image, because the renderer starts each tile
+//! from transparency. A blend over nothing is plain source-over. To blend a
+//! drawing with the image, draw it on a transparent canvas and composite
+//! that; it streams the same way:
+//!
+//! ```
+//! # use otf_pixels::{Blend, DrawPlacement, Image, Result};
+//! # use otf_pixels::draw::{Color, Scene};
+//! # fn multiply(photo: Image, scene: Scene) -> Result<Image> {
+//! let size = photo.descriptor()?;
+//! let drawing = Image::create(size.width, size.height, Color::TRANSPARENT)?
+//!     .draw(scene, DrawPlacement::default());
+//! Ok(photo.composite_with(drawing, 0, 0, Blend::Multiply))
+//! # }
+//! ```
+//!
 //! # Fonts and images
 //!
 //! A scene names fonts and images by handle. [`DrawScene::with_fonts`] lends
@@ -762,7 +780,9 @@ impl Image {
     /// Each tile renders only its own window of the scene (D-98), so memory
     /// is bounded by the tiles in flight and the result is byte for byte a
     /// render of the whole image at once. The scene composites source-over
-    /// in its own blend space (D-100). The image keeps its metadata, profile
+    /// in its own blend space (D-100), as an isolated group: its blend modes
+    /// see the scene, not the image (see [the module](crate::draw)). The
+    /// image keeps its metadata, profile
     /// and animation (every frame is drawn on); grey becomes colour, and an
     /// image without alpha stays without it. Cancellation (ADR-0021) is
     /// checked for every tile.

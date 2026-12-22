@@ -22,7 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use otf_2d_engine_draw::{
-    self as draw, Drawing, Fit, FontSpec, Radius, Resources, Step, Stroke, Style, TextBox,
+    self as draw, BlendMode, Drawing, Fill, Fit, FontSpec, Pattern, Radius, Resources, Step,
+    Stroke, Style, TextBox,
 };
 use otf_pixels::draw::engine::geom::{PathBuilder, Point, Rect, RectRadii, Vec2};
 use otf_pixels::draw::engine::scene::{BoxShadow, FillRule, Paint, Sampling};
@@ -31,7 +32,7 @@ use otf_pixels::draw::{
     Affine, BlendSpace, Color, ImageRef, ImageSource, ImageView, Scene, SceneBuilder, SceneUnit,
 };
 use otf_pixels::{
-    Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
+    Blend, Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
     ImageDescriptor, OpenOptions, PixelFormat,
 };
 
@@ -808,6 +809,109 @@ fn a_social_card_composes_gradient_shadow_image_and_wrapped_text() {
         }
     }
     assert!(dark > 100, "wrapped title painted only {dark} dark pixels");
+}
+
+/// Overlapping inks and a hatched panel. `blend` is how each disc mixes with
+/// what the scene drew before it.
+fn inks(blend: BlendMode) -> Scene {
+    let disc = |cx: f32, cy: f32, color: Color| Step::Ellipse {
+        cx,
+        cy,
+        rx: 52.0,
+        ry: 52.0,
+        style: Style {
+            blend,
+            ..Style::fill(color)
+        },
+    };
+    let hatch = Pattern::new(
+        12.0,
+        12.0,
+        vec![Step::Line {
+            points: vec![Point::new(0.0, 12.0), Point::new(12.0, 0.0)],
+            style: Style::stroke(Stroke::new(Color::from_srgb8(120, 60, 160, 255), 3.0)),
+        }],
+    );
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = vec![
+        disc(90.0, 76.0, Color::from_srgb8(0, 174, 239, 255)),
+        disc(150.0, 76.0, Color::from_srgb8(236, 0, 140, 255)),
+        disc(120.0, 126.0, Color::from_srgb8(255, 242, 0, 255)),
+        Step::Rect {
+            x: 210.0,
+            y: 40.0,
+            width: 90.0,
+            height: 120.0,
+            radius: Radius::All(10.0),
+            style: Style::fill(Fill::Pattern {
+                pattern: hatch.into(),
+                transform: Affine::IDENTITY,
+                color: None,
+            }),
+        },
+    ];
+    let mut scene = Scene::new();
+    draw::build(
+        &drawing,
+        &mut scene,
+        &Resources::NONE,
+        &draw::Limits::default(),
+    )
+    .unwrap();
+    scene
+}
+
+fn rgb_at(pixels: &[u8], x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * WIDTH + x) * 3) as usize;
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
+}
+
+#[test]
+fn a_scene_blends_within_itself_but_not_with_the_image() {
+    let drawn = raw(picture(false).draw(inks(BlendMode::Multiply), DrawPlacement::default()));
+    // Cyan and magenta multiply where the discs cross.
+    assert_eq!(rgb_at(&drawn, 120, 50), [0, 0, 131]);
+    // Over the image alone, a disc keeps its own colour: the scene is an
+    // isolated group.
+    assert_eq!(rgb_at(&drawn, 60, 70), [0, 174, 239]);
+}
+
+#[test]
+fn a_drawing_multiplies_over_a_jpeg_through_composite() {
+    let drawing = |scene| {
+        Image::create(WIDTH, HEIGHT, Color::TRANSPARENT)
+            .unwrap()
+            .draw(scene, DrawPlacement::default())
+    };
+    let multiplied = |photo: Image| {
+        photo.composite_with(drawing(inks(BlendMode::Multiply)), 0, 0, Blend::Multiply)
+    };
+    let photo = raw(jpeg());
+    let result = raw(multiplied(jpeg()));
+    let under = rgb_at(&photo, 60, 70);
+    let expected = [0u32, 174, 239].map(|ink| ink as f32 / 255.0);
+    for (channel, ink) in expected.into_iter().enumerate() {
+        let want = f32::from(under[channel]) * ink;
+        let got = f32::from(rgb_at(&result, 60, 70)[channel]);
+        assert!(
+            (got - want).abs() <= 1.0,
+            "channel {channel}: {got}, {want}"
+        );
+    }
+    assert_eq!(rgb_at(&result, 5, 5), rgb_at(&photo, 5, 5));
+    golden("multiply-over-jpeg.png", multiplied(jpeg()));
+}
+
+#[test]
+fn blends_and_patterns_tile_identically_in_every_mode() {
+    for blend in BlendMode::ALL {
+        let image = picture(true).resize(WIDTH, 700).draw(
+            inks(blend),
+            DrawPlacement::transform(Affine::scale(2.3).then_translate(Vec2::new(-40.4, 33.7))),
+        );
+        let (tiled, whole) = tiled_and_whole(&image);
+        assert!(tiled == whole, "{blend:?}: tiles differ");
+    }
 }
 
 #[test]

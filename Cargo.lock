@@ -267,21 +267,21 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "otf-2d-engine-cache"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8310606ff250d8c3859ff1e77e6cb384e54b3b4403bc25211fd16ffb164175e0"
+checksum = "e12d6481804aa1320909106c339241ed6477c4427b3420e43f7d74b4972013bb"
 
 [[package]]
 name = "otf-2d-engine-color"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "220cb4f0ded49d2c0f1e66c18c25cb7419c43795647e6a4ecceefc876462d8e1"
+checksum = "c22641bedadc34dfb49c4b36c503c63586e22cca16a6827818168f432e560e0d"
 
 [[package]]
 name = "otf-2d-engine-cpu"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e2bbc0f4b3276506c35675bcc6146e5499fa686935a8eaf2851e3c891782ea"
+checksum = "8667aea48f2f77096a277d68c971bf1779cd4e0ce902e4f9c28f4e33340e62b0"
 dependencies = [
  "otf-2d-engine-cache",
  "otf-2d-engine-color",
@@ -292,9 +292,9 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-draw"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c39ae0b5efd05f9bda2d36d755604bf7dacd97303db3b06464b8385b5c2189"
+checksum = "b6127b6123f670d695c2c89a8a80e1b973b3f2f422d1ab314e888c178b84f126"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
@@ -306,15 +306,15 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-geom"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4f42f25d6f162633b8857040a3ddd8aaca141c9d7c4ca61804efc2450f11171"
+checksum = "11511197b66f0460c9444cf723fe074dc4d69e508c4abd43e4e02b1bbc3b3ee5"
 
 [[package]]
 name = "otf-2d-engine-raster"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fab336feaa52128a22dfe2d55c2da8d4f22a50c9e8c2cd9f2a6a4d66fffdf3a"
+checksum = "737764235a365e9f8e96c4cf8908751f49157fbba83f573140ce5035dae96193"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
@@ -324,9 +324,9 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-scene"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5294821092cefbf067a1ab93b652db511e370522dae97be5d7811beb49f67a4"
+checksum = "6d306ec906d2ce70873dd398d7f78e8a1773501faeda6a5d6711cc3c08e8cf24"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
@@ -340,18 +340,18 @@ checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
 
 [[package]]
 name = "otf-fonts-bundled"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae304d63294ddc8521996cd24503a89054653013bf3623e6eebf3e9775eef34a"
+checksum = "ccbaf87b782a7c80fc1c2ea01dff1d7ed6b96a580754b8d44874077dc33db797"
 dependencies = [
  "otf-fonts-core",
 ]
 
 [[package]]
 name = "otf-fonts-core"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84519e2a800a51ec782b3cc68948fec4244a9a8cb802b206c3b52e1cc152de87"
+checksum = "d2b90282cc36a5efea5a09f19dc83c0dd5ed1fbcf2f9da7c708ea2fbec2dea76"
 dependencies = [
  "read-fonts",
  "skrifa",
@@ -359,9 +359,9 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-layout"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06ca4d3cc8c5a0fed071a7313053c71239d20feec7c64c573946b931eea25983"
+checksum = "2844342456272d3039a9c9485aaeedf80df50f25e64f8f92d3eb7483e438da4e"
 dependencies = [
  "icu_properties",
  "icu_segmenter",
@@ -371,9 +371,9 @@ dependencies = [
 
 [[package]]
 name = "otf-fonts-shape"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d38c00e3813f4f0f4b2838c3f375f070338e0cf397d615ade3095cd0dd9a4b26"
+checksum = "1451deccc4522697a64d375f8cf696336025d7ad4c02c59228ce93771d816c28"
 dependencies = [
  "harfrust",
  "icu_properties",
