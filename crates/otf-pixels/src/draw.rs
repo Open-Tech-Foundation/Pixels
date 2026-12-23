@@ -4,20 +4,28 @@
 //! Pixels does not draw. A caller builds a [`Scene`] — with
 //! `otf-2d-engine-draw`, Typeset, or `SceneBuilder` by hand — and
 //! [`Image::draw`] renders it over the image **tile by tile**: for each tile
-//! the scheduler pulls, the scene is rendered into a transparent buffer the
-//! size of that tile, a window onto the whole image (D-98), and composited
-//! onto the image's pixels. Memory is bounded by the tiles in flight, never
-//! by the image, and a tile is byte for byte the matching region of a render
-//! of the whole image at once.
+//! the scheduler pulls, the scene is rendered straight onto the image's
+//! pixels in that tile (D-107), a window onto the whole image (D-98). Memory
+//! is bounded by the tiles in flight, never by the image, and a tile is byte
+//! for byte the matching region of a render of the whole image at once.
 //!
 //! # Compositing
 //!
-//! The scene's pixels are composited source-over in the scene's blend space
-//! (D-100): an sRGB scene — what `otf-2d-engine-draw` and Typeset build, as
-//! CSS and Canvas 2D specify — blends in gamma-encoded values, as browsers
-//! do; a linear-light scene blends in linear light. The image's samples are
-//! taken as sRGB, whatever profile the image carries: the profile is kept on
-//! the output, the scene's colours are not converted into it.
+//! The scene draws in its own blend space (D-100): an sRGB scene — what
+//! `otf-2d-engine-draw` and Typeset build, as CSS and Canvas 2D specify —
+//! blends in gamma-encoded values, as browsers do; a linear-light scene
+//! blends in linear light. The image's samples are taken as sRGB, whatever
+//! profile the image carries: the profile is kept on the output, the scene's
+//! colours are not converted into it.
+//!
+//! The image is what the scene is drawn on, as the pixels already on a
+//! Canvas are: blend modes (multiply, screen, ...) mix with the photo, and
+//! an isolated group in the scene keeps its own from doing so. A pixel the
+//! scene does not change keeps its exact bytes.
+//!
+//! An 8-bit image without alpha is drawn on in 8 bits. Any other — with
+//! alpha, 16-bit or float — is drawn on in `f32`, which keeps the precision
+//! that premultiplying or 8 bits would lose.
 //!
 //! # Fonts and images
 //!
@@ -31,7 +39,9 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use otf_2d_engine_color::{linear_to_srgb, srgb_to_linear, srgb8_to_linear};
-use otf_2d_engine_cpu::{CpuRenderer, RenderError, RenderParams, TargetMut};
+use otf_2d_engine_cpu::{
+    Backdrop, CpuRenderer, PixelFormat as TargetFormat, RenderError, RenderParams, TargetMut,
+};
 use otf_pixels_core::{
     ChannelLayout, ImageDescriptor, Op, PixelFormat, PixelsError, Producer, Region, Result,
     SampleKind, Tile, TileMut,
@@ -306,7 +316,7 @@ impl ImageSource for Premultiplied {
             pixels,
             *width,
             *height,
-            otf_2d_engine_cpu::PixelFormat::Rgba8Premul,
+            TargetFormat::Rgba8Premul,
         ))
     }
 }
@@ -456,8 +466,7 @@ impl Draw {
     }
 
     /// The output format for `input`: the same samples, colour, and alpha
-    /// only if the input has it — drawing source-over keeps an opaque image
-    /// opaque.
+    /// only if the input has it — drawing keeps an opaque image opaque.
     fn output_format(input: PixelFormat) -> Result<PixelFormat> {
         let layout = match input.layout() {
             ChannelLayout::Gray | ChannelLayout::Rgb => ChannelLayout::Rgb,
@@ -468,30 +477,26 @@ impl Draw {
         })
     }
 
-    /// Render the scene into a transparent premultiplied RGBA8 buffer for
-    /// `region` of the surface.
-    fn render(&self, region: Region, surface: (u32, u32)) -> Result<Vec<u8>> {
-        let (width, height) = (region.width, region.height);
-        let len = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| PixelsError::invalid_argument("draw", "the tile is too large"))?;
-        let mut pixels = vec![0u8; len];
+    /// Render the scene onto `pixels`, the image in `region` of the surface
+    /// as a target of `format`.
+    fn render(
+        &self,
+        pixels: &mut [u8],
+        format: TargetFormat,
+        region: Region,
+        surface: (u32, u32),
+    ) -> Result<()> {
         let origin = (i32::try_from(region.x), i32::try_from(region.y));
         let (Ok(x), Ok(y)) = origin else {
             return Err(PixelsError::unsupported(
                 "`draw`: the image is too large for the renderer",
             ));
         };
-        let target = TargetMut::new(
-            &mut pixels,
-            width,
-            height,
-            otf_2d_engine_cpu::PixelFormat::Rgba8Premul,
-        )
-        .map_err(|error| PixelsError::graph(format!("`draw` target: {error:?}")))?;
+        let target = TargetMut::new(pixels, region.width, region.height, format)
+            .map_err(|error| PixelsError::graph(format!("`draw` target: {error:?}")))?;
         let mut target = target.with_origin(x, y);
         let mut params = RenderParams::new(surface.0, surface.1);
+        params.backdrop = Backdrop::Target;
         params.transform = self.placement.transform;
         params.images = self
             .images
@@ -512,8 +517,7 @@ impl Draw {
         if let Ok(mut idle) = self.renderers.lock() {
             idle.push(renderer);
         }
-        result.map_err(render_error)?;
-        Ok(pixels)
+        result.map(|_| ()).map_err(render_error)
     }
 }
 
@@ -562,74 +566,138 @@ impl Op for Draw {
             .get()
             .ok_or_else(|| PixelsError::graph("`draw` computed before it was chained"))?;
         let region = output.region();
-        let drawn = self.render(region, surface)?;
+        let format = target_format(base.pixel());
+        let before = to_target(base, region, format)?;
+        let mut drawn = before.clone();
+        self.render(&mut drawn, format, region, surface)?;
         // Rendering is the long part of a tile; a cancel during it stops the
-        // run here rather than after the composite.
+        // run here rather than after the pixels are written.
         Cancel::checkpoint()?;
-        composite(base, &drawn, output, self.scene.blend_space())
+        from_target(base, &before, &drawn, format, output)
     }
 }
 
-/// Composite `drawn`, premultiplied RGBA8 as a target of `space` stores it,
-/// source-over onto `base`, into `output`.
-fn composite(
-    base: &Tile<'_>,
-    drawn: &[u8],
-    output: &mut TileMut<'_>,
-    space: BlendSpace,
-) -> Result<()> {
-    let region = output.region();
-    let (from, to) = (base.pixel(), output.pixel());
-    let width = region.width as usize;
-    for y in region.y..region.y + region.height {
+/// The renderer's pixels an image of `pixel`s is drawn on in. It depends on
+/// the image alone, never on a tile's content, so that tiles match.
+const fn target_format(pixel: PixelFormat) -> TargetFormat {
+    match (pixel.sample_kind(), pixel.has_alpha()) {
+        // Opaque pixels are the same bytes in either blend space.
+        (SampleKind::U8, false) => TargetFormat::Rgba8Premul,
+        // Premultiplied linear light, unclamped, for scenes of either space.
+        _ => TargetFormat::Rgba32FPremul,
+    }
+}
+
+/// `region` of `base` as the renderer's pixels.
+fn to_target(base: &Tile<'_>, region: Region, format: TargetFormat) -> Result<Vec<u8>> {
+    let from = base.pixel();
+    let size = format.bytes_per_pixel();
+    let len = (region.width as usize)
+        .checked_mul(region.height as usize)
+        .and_then(|pixels| pixels.checked_mul(size))
+        .ok_or_else(|| PixelsError::invalid_argument("draw", "the tile is too large"))?;
+    let mut pixels = vec![0u8; len];
+    let rows = pixels.chunks_exact_mut(region.width as usize * size);
+    for (y, row) in (region.y..).zip(rows) {
         let source = base
             .row(y)
             .ok_or_else(|| PixelsError::graph("`draw`: input tile is short"))?;
-        let start = (y - region.y) as usize * width * 4;
-        let paint = drawn
-            .get(start..start + width * 4)
-            .ok_or_else(|| PixelsError::graph("`draw`: render is short"))?;
+        let pairs = source
+            .chunks_exact(from.bytes_per_pixel())
+            .zip(row.chunks_exact_mut(size));
+        for (source, target) in pairs {
+            if format.is_float() {
+                let values = to_linear_premul(source, from);
+                for (slot, value) in target.chunks_exact_mut(4).zip(values) {
+                    slot.copy_from_slice(&value.to_ne_bytes());
+                }
+            } else {
+                match *source {
+                    [r, g, b] => target.copy_from_slice(&[r, g, b, 255]),
+                    [v] => target.copy_from_slice(&[v, v, v, 255]),
+                    _ => return Err(PixelsError::graph("`draw`: not an opaque 8-bit pixel")),
+                }
+            }
+        }
+    }
+    Ok(pixels)
+}
+
+/// Write the renderer's pixels to `output`. A pixel the render left as it
+/// was `before` is taken from `base`, so conversions never touch it.
+fn from_target(
+    base: &Tile<'_>,
+    before: &[u8],
+    drawn: &[u8],
+    format: TargetFormat,
+    output: &mut TileMut<'_>,
+) -> Result<()> {
+    let region = output.region();
+    let (from, to) = (base.pixel(), output.pixel());
+    let size = format.bytes_per_pixel();
+    let stride = region.width as usize * size;
+    let rows = before.chunks_exact(stride).zip(drawn.chunks_exact(stride));
+    for (y, (before, drawn)) in (region.y..region.y + region.height).zip(rows) {
+        let source = base
+            .row(y)
+            .ok_or_else(|| PixelsError::graph("`draw`: input tile is short"))?;
         let target = output
             .row_mut(y)
             .ok_or_else(|| PixelsError::graph("`draw`: output tile is short"))?;
+        if from == to && before == drawn {
+            target.copy_from_slice(source);
+            continue;
+        }
         let pixels = source
             .chunks_exact(from.bytes_per_pixel())
             .zip(target.chunks_exact_mut(to.bytes_per_pixel()))
-            .zip(paint.chunks_exact(4));
-        for ((source, target), paint) in pixels {
-            let below = read(source, from);
-            let pixel = match paint {
-                [_, _, _, 0] => below,
-                &[r, g, b, a] => over([r, g, b, a], below, space),
-                _ => below,
-            };
-            write(pixel, target, to);
+            .zip(before.chunks_exact(size).zip(drawn.chunks_exact(size)));
+        for ((source, target), (before, drawn)) in pixels {
+            if before == drawn {
+                if from == to {
+                    target.copy_from_slice(source);
+                } else {
+                    write(read(source, from), target, to);
+                }
+            } else if format.is_float() {
+                write(from_linear_premul(drawn), target, to);
+            } else if let Some(colour) = drawn.get(..3) {
+                target.copy_from_slice(colour);
+            }
         }
     }
     Ok(())
 }
 
-/// Premultiplied RGBA8 `paint` from a target of `space`, source-over straight
-/// encoded `below`, as straight encoded RGBA.
-fn over(paint: [u8; 4], below: [f32; 4], space: BlendSpace) -> [f32; 4] {
-    let alpha = f32::from(paint[3]) / 255.0;
-    let rest = below[3] * (1.0 - alpha);
-    let out_alpha = alpha + rest;
-    if out_alpha <= 0.0 {
+/// One pixel as premultiplied linear light.
+fn to_linear_premul(bytes: &[u8], format: PixelFormat) -> [f32; 4] {
+    let [r, g, b, a] = match *bytes {
+        // By table, which is exact and much faster.
+        [r, g, b, a] if format.sample_kind() == SampleKind::U8 => {
+            let [r, g, b] = [r, g, b].map(srgb8_to_linear);
+            [r, g, b, f32::from(a) / 255.0]
+        }
+        _ => {
+            let [r, g, b, a] = read(bytes, format);
+            let [r, g, b] = [r, g, b].map(srgb_to_linear);
+            [r, g, b, a]
+        }
+    };
+    [r * a, g * a, b * a, a]
+}
+
+/// A float target's pixel as straight encoded RGBA.
+fn from_linear_premul(bytes: &[u8]) -> [f32; 4] {
+    let mut values = [0.0f32; 4];
+    for (value, bytes) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *value = f32::from_ne_bytes(*bytes);
+    }
+    let [r, g, b, a] = values;
+    if a <= 0.0 {
         return [0.0; 4];
     }
-    let mut pixel = [0.0, 0.0, 0.0, out_alpha];
-    for (channel, (&painted, &under)) in pixel.iter_mut().zip(paint.iter().zip(below.iter())) {
-        *channel = match space {
-            BlendSpace::LinearLight => {
-                // The byte encodes the premultiplied linear value (D-32).
-                let mixed = srgb8_to_linear(painted) + srgb_to_linear(under) * rest;
-                linear_to_srgb(mixed / out_alpha)
-            }
-            _ => (f32::from(painted) / 255.0 + under * rest) / out_alpha,
-        };
-    }
-    pixel
+    let [r, g, b] = [r, g, b].map(|value| linear_to_srgb(value / a));
+    [r, g, b, a]
 }
 
 /// One pixel as straight encoded RGBA, `0..=1` for integer samples.
@@ -754,15 +822,17 @@ impl Image {
         ))
     }
 
-    /// Draw `scene` over this image at `placement`, tile by tile (Doc 05
+    /// Draw `scene` onto this image at `placement`, tile by tile (Doc 05
     /// §5).
     ///
     /// Each tile renders only its own window of the scene (D-98), so memory
     /// is bounded by the tiles in flight and the result is byte for byte a
-    /// render of the whole image at once. The scene composites source-over
-    /// in its own blend space (D-100). The image keeps its metadata, profile
-    /// and animation (every frame is drawn on); grey becomes colour, and an
-    /// image without alpha stays without it. Cancellation (ADR-0021) is
+    /// render of the whole image at once. The scene draws straight onto the
+    /// image's pixels in its own blend space (D-100, D-107), so its blend
+    /// modes mix with the photo, and pixels it does not change keep their
+    /// exact bytes. The image keeps its metadata, profile and animation
+    /// (every frame is drawn on); grey becomes colour, and an image without
+    /// alpha stays without it. Cancellation (ADR-0021) is
     /// checked for every tile.
     ///
     /// Errors arrive at the terminal, as for every chained op: a placement
@@ -785,6 +855,7 @@ mod tests {
     )]
 
     use super::*;
+    use otf_2d_engine_color::BlendMode;
     use otf_2d_engine_geom::{PathBuilder, Point, Rect, Vec2};
     use otf_2d_engine_scene::{FillRule, Paint, StrokeStyle};
     use otf_pixels_core::TileBuf;
@@ -890,7 +961,12 @@ mod tests {
         let placement =
             DrawPlacement::transform(Affine::scale(1.37).then_translate(Vec2::new(-11.6, 3.2)));
         for space in [BlendSpace::LinearLight, BlendSpace::Srgb] {
-            for pixel in [PixelFormat::Rgb8, PixelFormat::Rgba8, PixelFormat::Gray16] {
+            for pixel in [
+                PixelFormat::Rgb8,
+                PixelFormat::Rgba8,
+                PixelFormat::Gray8,
+                PixelFormat::Gray16,
+            ] {
                 let input = base(257, 163, pixel);
                 let op = Draw::new(DrawScene::new(scene(space)), placement);
                 let whole = tiled(&op, &input, (257, 163));
@@ -936,29 +1012,175 @@ mod tests {
         }
     }
 
+    /// A scene of `space` that fills `rect` with `color`, mixed by `blend`.
+    fn filled(space: BlendSpace, blend: BlendMode, color: Color, rect: Rect) -> Scene {
+        let mut scene = Scene::new();
+        let mut builder = SceneBuilder::new(&mut scene);
+        builder.set_blend_space(space).unwrap();
+        builder
+            .push_layer(blend, 1.0, Affine::IDENTITY, None)
+            .unwrap();
+        builder
+            .fill(
+                FillRule::NonZero,
+                Affine::IDENTITY,
+                &Paint::Solid(color.into()),
+                &PathBuilder::new().rect(rect).build(),
+            )
+            .unwrap();
+        builder.pop_layer().unwrap();
+        builder.finish().unwrap();
+        scene
+    }
+
+    /// `pixel`, straight 8-bit RGBA, as one pixel of `format`.
+    fn sample(pixel: [u8; 4], format: PixelFormat) -> Vec<u8> {
+        let mut bytes = vec![0; format.bytes_per_pixel()];
+        write(pixel.map(|v| f32::from(v) / 255.0), &mut bytes, format);
+        bytes
+    }
+
+    /// `scene` drawn on 2 × 2 pixels of `under`, as straight 8-bit RGBA.
+    fn drawn_on(scene: Scene, under: [u8; 4], format: PixelFormat) -> [u8; 4] {
+        let bytes = sample(under, format).repeat(4);
+        let input = TileBuf::from_vec(Region::new(0, 0, 2, 2), format, bytes).unwrap();
+        let op = Draw::new(DrawScene::new(scene), DrawPlacement::default());
+        let out = tiled(&op, &input, (2, 2));
+        read(&out[..format.bytes_per_pixel()], format).map(|v| quantize(v, 255.0) as u8)
+    }
+
+    const FORMATS: [PixelFormat; 6] = [
+        PixelFormat::Rgb8,
+        PixelFormat::Rgba8,
+        PixelFormat::Rgb16,
+        PixelFormat::Rgba16,
+        PixelFormat::RgbF32,
+        PixelFormat::RgbaF32,
+    ];
+
     #[test]
-    fn untouched_pixels_pass_through_exactly() {
-        let mut empty = Scene::new();
-        SceneBuilder::new(&mut empty).finish().unwrap();
-        for pixel in [
-            PixelFormat::Rgb8,
-            PixelFormat::Rgba8,
-            PixelFormat::Rgb16,
-            PixelFormat::Rgba16,
-            PixelFormat::RgbaF32,
+    fn blend_modes_mix_with_the_image_in_the_scenes_space() {
+        let all = Rect::new(0.0, 0.0, 2.0, 2.0);
+        let grey = Color::from_srgb8(128, 128, 128, 255);
+        // 128 on 128, multiplied and screened: by the encoded values, and
+        // by the linear light they stand for (0.2159).
+        for (space, mode, expected) in [
+            (BlendSpace::Srgb, BlendMode::Multiply, 64),
+            (BlendSpace::Srgb, BlendMode::Screen, 192),
+            (BlendSpace::LinearLight, BlendMode::Multiply, 61),
+            (BlendSpace::LinearLight, BlendMode::Screen, 167),
         ] {
-            let descriptor = ImageDescriptor::new(9, 7, pixel).unwrap();
-            let bytes: Vec<u8> = match pixel.sample_kind() {
-                SampleKind::F32 => (0..descriptor.byte_len().unwrap() / 4)
-                    .flat_map(|i| (i as f32 / 300.0).to_ne_bytes())
-                    .collect(),
-                _ => (0..descriptor.byte_len().unwrap())
-                    .map(|i| (i * 31 % 251) as u8)
-                    .collect(),
-            };
-            let input = TileBuf::from_vec(descriptor.region(), pixel, bytes.clone()).unwrap();
-            let op = Draw::new(DrawScene::new(empty.clone()), DrawPlacement::default());
-            assert_eq!(tiled(&op, &input, (4, 3)), bytes, "{pixel}");
+            for format in FORMATS {
+                let scene = filled(space, mode, grey, all);
+                let [r, g, b, a] = drawn_on(scene, [128, 128, 128, 255], format);
+                assert!(
+                    r.abs_diff(expected) <= 1 && r == g && g == b && a == 255,
+                    "{space:?} {mode:?} on {format}: {r} {g} {b} {a} for {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn drawing_on_transparency_keeps_the_right_colour_and_alpha() {
+        let all = Rect::new(0.0, 0.0, 2.0, 2.0);
+        let half = Color::from_srgb8(200, 100, 50, 128);
+        for space in [BlendSpace::Srgb, BlendSpace::LinearLight] {
+            for format in FORMATS.into_iter().filter(|format| format.has_alpha()) {
+                // On nothing, whatever colour hides under it, multiply is
+                // the paint itself; on the paint's own colour, only alpha
+                // grows: 128 over 128 is 192.
+                for (mode, under, expected) in [
+                    (BlendMode::SrcOver, [9, 200, 30, 0], [200, 100, 50, 128]),
+                    (BlendMode::Multiply, [9, 200, 30, 0], [200, 100, 50, 128]),
+                    (BlendMode::SrcOver, [200, 100, 50, 128], [200, 100, 50, 192]),
+                    (BlendMode::SrcOver, [200, 100, 50, 255], [200, 100, 50, 255]),
+                ] {
+                    let out = drawn_on(filled(space, mode, half, all), under, format);
+                    assert!(
+                        out.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                        "{space:?} {mode:?} {format} on {under:?}: {out:?} for {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every byte of a `width` × `height` image, float samples in range.
+    fn noise(width: u32, height: u32, pixel: PixelFormat) -> Vec<u8> {
+        let len = ImageDescriptor::new(width, height, pixel)
+            .unwrap()
+            .byte_len()
+            .unwrap();
+        match pixel.sample_kind() {
+            SampleKind::F32 => (0..len / 4)
+                .flat_map(|i| ((i % 311) as f32 / 300.0).to_ne_bytes())
+                .collect(),
+            _ => (0..len).map(|i| (i * 31 % 251) as u8).collect(),
+        }
+    }
+
+    #[test]
+    fn untouched_pixels_keep_their_exact_bytes() {
+        let (width, height) = (23, 17);
+        let blue = Color::from_srgb8(20, 40, 220, 90);
+        for space in [BlendSpace::Srgb, BlendSpace::LinearLight] {
+            for pixel in FORMATS {
+                let bytes = noise(width, height, pixel);
+                let region = Region::new(0, 0, width, height);
+                let input = TileBuf::from_vec(region, pixel, bytes.clone()).unwrap();
+                let size = pixel.bytes_per_pixel();
+                // Off the image altogether, then on part of it.
+                let away = filled(
+                    space,
+                    BlendMode::SrcOver,
+                    blue,
+                    Rect::new(-9.0, -9.0, -2.0, -2.0),
+                );
+                let op = Draw::new(DrawScene::new(away), DrawPlacement::default());
+                assert!(tiled(&op, &input, (7, 5)) == bytes, "{space:?} {pixel}");
+
+                let part = filled(
+                    space,
+                    BlendMode::Multiply,
+                    blue,
+                    Rect::new(6.0, 4.0, 15.0, 11.0),
+                );
+                let op = Draw::new(DrawScene::new(part), DrawPlacement::default());
+                let out = tiled(&op, &input, (7, 5));
+                let mut changed = 0;
+                for (i, (a, b)) in out
+                    .chunks_exact(size)
+                    .zip(bytes.chunks_exact(size))
+                    .enumerate()
+                {
+                    let (x, y) = (i as u32 % width, i as u32 / width);
+                    if (6..15).contains(&x) && (4..11).contains(&y) {
+                        changed += usize::from(a != b);
+                    } else {
+                        assert_eq!(a, b, "{space:?} {pixel} at {x}, {y}");
+                    }
+                }
+                assert!(changed > 50, "{space:?} {pixel}: {changed} changed");
+            }
+        }
+    }
+
+    #[test]
+    fn float_samples_outside_the_unit_range_survive_untouched() {
+        let values = [1.75f32, -0.25, f32::INFINITY, 0.5, f32::NAN, 0.1, 0.2, 0.0];
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let region = Region::new(0, 0, 2, 1);
+        let input = TileBuf::from_vec(region, PixelFormat::RgbaF32, bytes.clone()).unwrap();
+        for space in [BlendSpace::Srgb, BlendSpace::LinearLight] {
+            let away = filled(
+                space,
+                BlendMode::SrcOver,
+                Color::BLACK,
+                Rect::new(5.0, 5.0, 6.0, 6.0),
+            );
+            let op = Draw::new(DrawScene::new(away), DrawPlacement::default());
+            assert_eq!(tiled(&op, &input, (2, 1)), bytes, "{space:?}");
         }
     }
 

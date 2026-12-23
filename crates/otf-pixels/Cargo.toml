@@ -75,8 +75,28 @@ fast_image_resize = "6"
 otf-pixels-core = { workspace = true, features = ["testing"] }
 # The `draw` tests: text and shapes built as a drawing, set in the bundled
 # Noto Sans (SIL OFL), so no font file is checked in here.
-otf-2d-engine-draw = "0.4"
-otf-fonts-bundled = "0.7"
+otf-2d-engine-draw = "0.6"
+otf-fonts-bundled = "0.9"
+
+[[example]]
+name = "text_watermark"
+path = "examples/text_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "image_watermark"
+path = "examples/image_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "tiled_watermark"
+path = "examples/tiled_watermark.rs"
+required-features = ["draw"]
+
+[[example]]
+name = "social_card"
+path = "examples/social_card.rs"
+required-features = ["draw"]
 
 [[bench]]
 name = "ops"
