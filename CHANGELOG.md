@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 - Runnable `draw` examples covering watermarks and composition, each with
   E2E tests:
