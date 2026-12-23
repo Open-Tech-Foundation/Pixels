@@ -1,7 +1,7 @@
 //! Drawing 2D-Engine scenes over images (the `draw` feature, 2D-Engine Doc
-//! 05 §5): shapes, text, images and shadows over JPEG and PNG, checked
-//! against goldens; tiles byte-identical to a whole render in both blend
-//! spaces; cancellation mid-draw; and a page-like scene in points placed at
+//! 05 §5): shapes, text, images, shadows and blend modes over JPEG and PNG,
+//! checked against goldens; tiles byte-identical to a whole render in both
+//! blend spaces and every blend mode; cancellation mid-draw; and a page-like scene in points placed at
 //! a DPI.
 //!
 //! Goldens live in `tests/fixtures/draw`. Run with `OTF_BLESS=1` to write
@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use otf_2d_engine_draw::{
-    self as draw, BlendMode, Drawing, Fill, Fit, FontSpec, Pattern, Radius, Resources, Step,
-    Stroke, Style, TextBox,
+    self as draw, BlendMode, Drawing, DropShadow, Fill, Fit, FontSpec, Pattern, Radius, Resources,
+    Step, Stroke, Style, TextBox,
 };
 use otf_pixels::draw::engine::geom::{PathBuilder, Point, Rect, RectRadii, Vec2};
 use otf_pixels::draw::engine::scene::{BoxShadow, FillRule, Paint, Sampling};
@@ -32,7 +32,7 @@ use otf_pixels::draw::{
     Affine, BlendSpace, Color, ImageRef, ImageSource, ImageView, Scene, SceneBuilder, SceneUnit,
 };
 use otf_pixels::{
-    Blend, Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
+    Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
     ImageDescriptor, OpenOptions, PixelFormat,
 };
 
@@ -812,7 +812,7 @@ fn a_social_card_composes_gradient_shadow_image_and_wrapped_text() {
 }
 
 /// Overlapping inks and a hatched panel. `blend` is how each disc mixes with
-/// what the scene drew before it.
+/// the image and the discs before it.
 fn inks(blend: BlendMode) -> Scene {
     let disc = |cx: f32, cy: f32, color: Color| Step::Ellipse {
         cx,
@@ -866,51 +866,225 @@ fn rgb_at(pixels: &[u8], x: u32, y: u32) -> [u8; 3] {
     [pixels[i], pixels[i + 1], pixels[i + 2]]
 }
 
-#[test]
-fn a_scene_blends_within_itself_but_not_with_the_image() {
-    let drawn = raw(picture(false).draw(inks(BlendMode::Multiply), DrawPlacement::default()));
-    // Cyan and magenta multiply where the discs cross.
-    assert_eq!(rgb_at(&drawn, 120, 50), [0, 0, 131]);
-    // Over the image alone, a disc keeps its own colour: the scene is an
-    // isolated group.
-    assert_eq!(rgb_at(&drawn, 60, 70), [0, 174, 239]);
-}
-
-#[test]
-fn a_drawing_multiplies_over_a_jpeg_through_composite() {
-    let drawing = |scene| {
-        Image::create(WIDTH, HEIGHT, Color::TRANSPARENT)
-            .unwrap()
-            .draw(scene, DrawPlacement::default())
-    };
-    let multiplied = |photo: Image| {
-        photo.composite_with(drawing(inks(BlendMode::Multiply)), 0, 0, Blend::Multiply)
-    };
-    let photo = raw(jpeg());
-    let result = raw(multiplied(jpeg()));
-    let under = rgb_at(&photo, 60, 70);
-    let expected = [0u32, 174, 239].map(|ink| ink as f32 / 255.0);
-    for (channel, ink) in expected.into_iter().enumerate() {
-        let want = f32::from(under[channel]) * ink;
-        let got = f32::from(rgb_at(&result, 60, 70)[channel]);
+/// The pixel at (60, 70) lies in the cyan disc alone; `mix` is the formula
+/// for one channel of the photo and the ink, both `0..=1`.
+fn check_ink(photo: &[u8], drawn: &[u8], mix: fn(f32, f32) -> f32) {
+    let ink = [0.0, 174.0, 239.0];
+    let (under, got) = (rgb_at(photo, 60, 70), rgb_at(drawn, 60, 70));
+    for channel in 0..3 {
+        let want = mix(f32::from(under[channel]) / 255.0, ink[channel] / 255.0) * 255.0;
+        let got = f32::from(got[channel]);
         assert!(
             (got - want).abs() <= 1.0,
             "channel {channel}: {got}, {want}"
         );
     }
-    assert_eq!(rgb_at(&result, 5, 5), rgb_at(&photo, 5, 5));
-    golden("multiply-over-jpeg.png", multiplied(jpeg()));
+    assert_eq!(rgb_at(drawn, 5, 5), rgb_at(photo, 5, 5));
 }
 
 #[test]
-fn blends_and_patterns_tile_identically_in_every_mode() {
+fn a_drawing_multiplies_over_a_jpeg() {
+    let drawn = || jpeg().draw(inks(BlendMode::Multiply), DrawPlacement::default());
+    check_ink(&raw(jpeg()), &raw(drawn()), |photo, ink| photo * ink);
+    golden("multiply-over-jpeg.png", drawn());
+}
+
+#[test]
+fn a_drawing_screens_over_a_jpeg() {
+    let drawn = || jpeg().draw(inks(BlendMode::Screen), DrawPlacement::default());
+    check_ink(&raw(jpeg()), &raw(drawn()), |photo, ink| {
+        photo + ink - photo * ink
+    });
+    golden("screen-over-jpeg.png", drawn());
+}
+
+/// `steps` in one group, isolated or casting `shadows`.
+fn grouped(steps: Vec<Step>, isolated: bool, shadows: Vec<DropShadow>) -> DrawScene {
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = vec![Step::Group {
+        steps,
+        transform: Affine::IDENTITY,
+        opacity: 1.0,
+        blend: BlendMode::SrcOver,
+        isolated,
+        knockout: false,
+        shadows,
+        clip: None,
+        tag: None,
+    }];
+    let mut scene = Scene::new();
+    draw::build(
+        &drawing,
+        &mut scene,
+        &Resources::fonts(fonts()),
+        &draw::Limits::default(),
+    )
+    .unwrap();
+    DrawScene::new(scene).with_fonts(fonts().clone())
+}
+
+/// Text and a star, casting one drop shadow together.
+fn lettering() -> DrawScene {
+    grouped(
+        vec![
+            Step::Text(TextBox::new(
+                "Drop shadow",
+                24.0,
+                24.0,
+                FontSpec::new("Noto Sans", 40.0),
+                Color::from_srgb8(255, 255, 255, 255),
+            )),
+            Step::Path {
+                data: "M160 90 L182 182 L104 124 L216 124 L138 182 Z".into(),
+                style: Style::fill(Color::from_srgb8(250, 204, 21, 255)),
+            },
+        ],
+        false,
+        vec![DropShadow {
+            offset_x: 5.0,
+            offset_y: 6.0,
+            blur: 8.0,
+            color: Color::from_srgb8(0, 0, 0, 180).into(),
+        }],
+    )
+}
+
+#[test]
+fn a_drop_shadow_falls_on_a_jpeg() {
+    let drawn = || jpeg().draw(lettering(), DrawPlacement::default());
+    let (photo, shadowed) = (raw(jpeg()), raw(drawn()));
+    // Just right of the star's right point: only the shadow, darker.
+    let (before, after) = (rgb_at(&photo, 210, 132), rgb_at(&shadowed, 210, 132));
+    assert!(
+        before.iter().zip(after).all(|(b, a)| a < *b),
+        "{before:?} to {after:?}"
+    );
+    assert_eq!(rgb_at(&shadowed, 5, 195), rgb_at(&photo, 5, 195));
+    golden("drop-shadow-over-jpeg.png", drawn());
+}
+
+#[test]
+fn an_isolated_group_does_not_blend_with_the_image() {
+    let disc = || {
+        vec![Step::Ellipse {
+            cx: 90.0,
+            cy: 76.0,
+            rx: 52.0,
+            ry: 52.0,
+            style: Style {
+                blend: BlendMode::Multiply,
+                ..Style::fill(Color::from_srgb8(0, 174, 239, 255))
+            },
+        }]
+    };
+    let draw = |isolated| {
+        raw(picture(false).draw(
+            grouped(disc(), isolated, Vec::new()),
+            DrawPlacement::default(),
+        ))
+    };
+    assert_eq!(rgb_at(&draw(true), 60, 70), [0, 174, 239]);
+    check_ink(&raw(picture(false)), &draw(false), |photo, ink| photo * ink);
+}
+
+/// Shapes in `space`, each its own `blend` layer: overlapping, translucent,
+/// and one inside a translucent group.
+fn layered(space: BlendSpace, blend: BlendMode) -> Scene {
+    let mut scene = Scene::new();
+    let mut builder = SceneBuilder::new(&mut scene);
+    builder.set_blend_space(space).unwrap();
+    let mut shape = |alpha: f32, color: Color, cx: f64, cy: f64| {
+        builder
+            .push_layer(blend, alpha, Affine::IDENTITY, None)
+            .unwrap();
+        builder
+            .fill(
+                FillRule::NonZero,
+                Affine::IDENTITY,
+                &Paint::Solid(color.into()),
+                &PathBuilder::new()
+                    .ellipse(Point::new(cx, cy), Vec2::new(70.3, 44.7))
+                    .build(),
+            )
+            .unwrap();
+        builder.pop_layer().unwrap();
+    };
+    shape(1.0, Color::from_srgb8(230, 180, 40, 255), 90.2, 70.4);
+    shape(0.6, Color::from_srgb8(24, 42, 196, 255), 150.7, 92.1);
+    shape(1.0, Color::from_srgb8(200, 40, 120, 140), 214.5, 120.9);
+    builder
+        .push_layer(BlendMode::SrcOver, 0.7, Affine::IDENTITY, None)
+        .unwrap();
+    builder
+        .push_layer(blend, 1.0, Affine::IDENTITY, None)
+        .unwrap();
+    builder
+        .fill(
+            FillRule::NonZero,
+            Affine::rotate(0.2),
+            &Paint::Solid(Color::from_srgb8(90, 220, 130, 255).into()),
+            &PathBuilder::new()
+                .rect(Rect::new(60.0, 60.0, 260.0, 110.0))
+                .build(),
+        )
+        .unwrap();
+    builder.pop_layer().unwrap();
+    builder.pop_layer().unwrap();
+    builder.finish().unwrap();
+    scene
+}
+
+/// Every mode in `space`, over an image `alpha` or not: tiles are the whole
+/// render, and every mode but one draws something else than source-over.
+fn every_mode_tiles(space: BlendSpace, alpha: bool) {
+    // Tall enough for the scheduler to cut into several strips.
+    let base = picture(alpha).resize(WIDTH, 480);
+    let place = DrawPlacement::transform(Affine::scale(1.6).then_translate(Vec2::new(-40.4, 63.7)));
+    let mut plain = None;
     for blend in BlendMode::ALL {
-        let image = picture(true).resize(WIDTH, 700).draw(
-            inks(blend),
-            DrawPlacement::transform(Affine::scale(2.3).then_translate(Vec2::new(-40.4, 33.7))),
-        );
+        let image = base.clone().draw(layered(space, blend), place);
         let (tiled, whole) = tiled_and_whole(&image);
-        assert!(tiled == whole, "{blend:?}: tiles differ");
+        assert!(tiled == whole, "{space:?} {blend:?} {alpha}: tiles differ");
+        if blend == BlendMode::SrcOver {
+            plain = Some(whole);
+        } else {
+            assert!(Some(whole) != plain, "{space:?} {blend:?} had no effect");
+        }
+    }
+    assert!(plain.is_some());
+}
+
+#[test]
+fn every_blend_mode_tiles_identically_in_srgb() {
+    every_mode_tiles(BlendSpace::Srgb, false);
+}
+
+#[test]
+fn every_blend_mode_tiles_identically_in_srgb_with_alpha() {
+    every_mode_tiles(BlendSpace::Srgb, true);
+}
+
+#[test]
+fn every_blend_mode_tiles_identically_in_linear_light() {
+    every_mode_tiles(BlendSpace::LinearLight, false);
+}
+
+#[test]
+fn every_blend_mode_tiles_identically_in_linear_light_with_alpha() {
+    every_mode_tiles(BlendSpace::LinearLight, true);
+}
+
+#[test]
+fn patterns_and_drop_shadows_tile_identically() {
+    let place = DrawPlacement::transform(Affine::scale(2.3).then_translate(Vec2::new(-40.4, 33.7)));
+    for alpha in [false, true] {
+        let base = picture(alpha).resize(WIDTH, 700);
+        let patterns = base.clone().draw(inks(BlendMode::Multiply), place);
+        let shadows = base.draw(lettering(), place);
+        for (name, image) in [("patterns", patterns), ("shadows", shadows)] {
+            let (tiled, whole) = tiled_and_whole(&image);
+            assert!(tiled == whole, "{name}, alpha {alpha}: tiles differ");
+        }
     }
 }
 

@@ -22,18 +22,24 @@ versioning: [SemVer](https://semver.org/).
   no-op, rotated tiled text covers every quadrant and tiles identically to a
   whole render, and the social card composes gradient, shadow, image and
   wrapped text over a blank canvas.
-- Scenes passed to `Image::draw` may use 2D-Engine 0.5's sixteen blend
-  modes, tiling patterns and text render modes. A scene is an isolated
-  group: its blend modes mix with what the scene drew, not with the image.
-  To blend a drawing with the image, draw it on a transparent
-  `Image::create` canvas and `composite_with` that.
+- Scenes passed to `Image::draw` may use 2D-Engine 0.6's sixteen blend
+  modes, tiling patterns, text render modes, soft masks and drop shadows.
+  Blend modes mix with the image itself, as on a Canvas; an isolated group
+  in the scene keeps its own from doing so.
 
 ### Changed
-- **Breaking** for the `draw` feature: moved to 2D-Engine 0.5
-  (`otf-2d-engine-*`) and `otf-fonts-*` 0.8, whose types are part of its
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.6
+  (`otf-2d-engine-*`) and `otf-fonts-*` 0.9, whose types are part of its
   API; build scenes with the same versions. Scene bytes stored by 0.4 are
-  format 6 and must be recorded again: 0.5 reads and writes version 7.
-  The upgrade itself changes no draw output.
+  format 6 and must be recorded again: 0.6 reads and writes version 8.
+- `Image::draw` renders each tile straight onto the image's pixels
+  (2D-Engine D-107) instead of rendering the scene apart and compositing
+  it. Pixels the scene does not change keep their exact bytes. Drawn pixels
+  may differ from 0.8 by up to 2 codes in 8 bits, from rounding once
+  instead of twice. 16-bit and float images are now drawn on in `f32`, not
+  through 8-bit paint. Drawing on 8-bit images without alpha is several
+  times faster; on images with alpha or more bits it is about twice as
+  slow.
 
 ### Fixed
 - `Image::draw` over an image with alpha gave wrong alpha wherever the
