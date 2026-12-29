@@ -184,6 +184,7 @@ tsr ci        # fmt, clippy, tests, docs, feature combinations
 tsr interop   # cross-check output against the reference libraries
 tsr fuzz      # a short run of every fuzz target (nightly + cargo-fuzz)
 tsr bench     # benchmarks, compared with libvips when it is installed
+tsr bench:png # PNG encoding, time and size by level
 ```
 
 Tasks are defined in `tasks.toml` and run with [tsr](https://tsr.opentechf.org).

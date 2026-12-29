@@ -27,7 +27,7 @@ use otf_pixels_core::{
     Result, Sink,
 };
 
-use crate::format::{ColorType, Filter, SIGNATURE, apply_filter, write_chunk};
+use crate::format::{ColorType, Filter, SIGNATURE, apply_filter, filter_scores, write_chunk};
 use otf_compress::{Level, zlib_compress};
 use otf_pixels_core::{ChannelLayout, SampleKind};
 use otf_pixels_ops::{build_palette, build_palette_rgba, quantize_with};
@@ -104,6 +104,53 @@ fn write_metadata(
     Ok(())
 }
 
+/// Which rows try all five filters (ADR-0023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trials {
+    /// None: no row is filtered.
+    Never,
+    /// The first two rows, then one in [`SAMPLED_ROWS`]; the rows between
+    /// take the filter of the last that did.
+    Sampled,
+    /// Every row.
+    Every,
+}
+
+/// How far apart the rows are that [`Trials::Sampled`] tries.
+const SAMPLED_ROWS: u32 = 4;
+
+impl Trials {
+    /// Stored data is as long whatever the filter, so level 0 has none.
+    const fn at(level: Level) -> Self {
+        match level.get() {
+            0 => Self::Never,
+            1..=3 => Self::Sampled,
+            _ => Self::Every,
+        }
+    }
+}
+
+/// The filter that brings `row` closest to zero.
+///
+/// The minimum-sum-of-absolute-differences heuristic from the PNG
+/// specification's §12.8: filtered bytes near zero compress best, and the
+/// sum of their signed magnitudes estimates that without running DEFLATE
+/// five times. The first of equals wins.
+fn least_filter(row: &[u8], previous: &[u8], stride: usize) -> Filter {
+    let filters = [
+        Filter::None,
+        Filter::Sub,
+        Filter::Up,
+        Filter::Average,
+        Filter::Paeth,
+    ];
+    filters
+        .into_iter()
+        .zip(filter_scores(row, previous, stride))
+        .min_by_key(|&(_, score)| score)
+        .map_or(Filter::None, |(filter, _)| filter)
+}
+
 /// Everything fixed once the descriptor is known.
 #[derive(Debug)]
 struct State {
@@ -121,6 +168,9 @@ struct State {
     /// `finish` because the palette depends on every pixel.
     true_colour: Option<Vec<u8>>,
     rows_written: u32,
+    trials: Trials,
+    /// The filter the last row took.
+    filter: Filter,
 }
 
 impl PngEncoder {
@@ -221,38 +271,23 @@ impl Default for PngEncoder {
 
 impl State {
     /// Choose a filter for `row` and append it, filter byte first.
-    ///
-    /// Uses the minimum-sum-of-absolute-differences heuristic from the PNG
-    /// specification's §12.8: filtered bytes near zero compress best, and the
-    /// sum of their signed magnitudes estimates that without running DEFLATE
-    /// five times.
     fn append_filtered(&mut self, row: &[u8]) {
-        let candidates: &[Filter] = &[
-            Filter::None,
-            Filter::Sub,
-            Filter::Up,
-            Filter::Average,
-            Filter::Paeth,
-        ];
-
-        let mut best = Filter::None;
-        let mut best_score = u64::MAX;
-        let mut scratch = Vec::with_capacity(row.len());
-        for &filter in candidates {
-            scratch.clear();
-            apply_filter(filter, row, &self.previous, self.stride, &mut scratch);
-            let score: u64 = scratch
-                .iter()
-                .map(|&byte| u64::from((byte as i8).unsigned_abs()))
-                .sum();
-            if score < best_score {
-                best_score = score;
-                best = filter;
-            }
+        let tried = match self.trials {
+            Trials::Never => false,
+            Trials::Sampled => self.rows_written == 0 || self.rows_written % SAMPLED_ROWS == 1,
+            Trials::Every => true,
+        };
+        if tried {
+            self.filter = least_filter(row, &self.previous, self.stride);
         }
-
-        self.filtered.push(best.to_byte());
-        apply_filter(best, row, &self.previous, self.stride, &mut self.filtered);
+        self.filtered.push(self.filter.to_byte());
+        apply_filter(
+            self.filter,
+            row,
+            &self.previous,
+            self.stride,
+            &mut self.filtered,
+        );
         self.previous.clear();
         self.previous.extend_from_slice(row);
     }
@@ -457,6 +492,8 @@ impl Encoder for PngEncoder {
                     desc.width as usize * desc.height as usize * channels,
                 )),
                 rows_written: 0,
+                trials: Trials::at(self.level),
+                filter: Filter::None,
             });
             return Ok(());
         }
@@ -494,6 +531,8 @@ impl Encoder for PngEncoder {
             swapped: Vec::new(),
             true_colour: None,
             rows_written: 0,
+            trials: Trials::at(self.level),
+            filter: Filter::None,
         });
         Ok(())
     }
@@ -673,6 +712,77 @@ mod tests {
             let bytes = encode(&desc, &raster, level).unwrap();
             let (_, decoded) = decode(&bytes).unwrap();
             assert_eq!(decoded, raster, "level {} did not round-trip", level.get());
+        }
+    }
+
+    const FORMATS: [PixelFormat; 7] = [
+        PixelFormat::Gray8,
+        PixelFormat::Gray16,
+        PixelFormat::GrayA8,
+        PixelFormat::Rgb8,
+        PixelFormat::Rgb16,
+        PixelFormat::Rgba8,
+        PixelFormat::Rgba16,
+    ];
+
+    #[test]
+    fn every_format_at_every_level_decodes_to_the_same_pixels() {
+        for format in FORMATS {
+            let desc = ImageDescriptor::new(37, 19, format).unwrap();
+            let raster = sample(&desc);
+            for level in 0..=9 {
+                let png = encode(&desc, &raster, Level::new(level).unwrap()).unwrap();
+                let (_, back) = decode(&png).unwrap();
+                assert!(back == raster, "{format} at level {level}");
+            }
+        }
+    }
+
+    /// The filter each row was written with.
+    fn row_filters(png: &[u8], row_bytes: usize) -> Vec<u8> {
+        let at = png.windows(4).position(|kind| kind == b"IDAT").unwrap();
+        let len = u32::from_be_bytes(png[at - 4..at].try_into().unwrap()) as usize;
+        let data = crate::zlib_decompress(&png[at + 4..at + 4 + len], 1 << 24).unwrap();
+        data.chunks(row_bytes + 1).map(|row| row[0]).collect()
+    }
+
+    #[test]
+    fn the_level_sets_how_many_rows_try_every_filter() {
+        // Each row its own noise or slope, so neighbours want other filters.
+        let desc = ImageDescriptor::new(64, 40, PixelFormat::Rgb8).unwrap();
+        let mut state = 3_u32;
+        let raster: Vec<u8> = (0..40_u32)
+            .flat_map(|y| (0..192_u32).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                match y * 7 % 5 {
+                    0 => (state >> 16) as u8,
+                    1 => (x * 3) as u8,
+                    2 => ((state >> 16) % 9) as u8,
+                    _ => (x + y * 2) as u8,
+                }
+            })
+            .collect();
+        let rows: Vec<&[u8]> = raster.chunks(192).collect();
+        let blank = [0; 192];
+        let least: Vec<u8> = (0..40)
+            .map(|y| {
+                let above = if y == 0 { &blank[..] } else { rows[y - 1] };
+                least_filter(rows[y], above, 3).to_byte()
+            })
+            .collect();
+        let sampled: Vec<u8> = (0..40_usize)
+            .map(|y| least[if y == 0 { 0 } else { (y - 1) / 4 * 4 + 1 }])
+            .collect();
+        assert_ne!(least, sampled, "the picture tells the two rules apart");
+        for level in 0..=9 {
+            let png = encode(&desc, &raster, Level::new(level).unwrap()).unwrap();
+            let expected = match level {
+                0 => vec![0; 40],
+                1..=3 => sampled.clone(),
+                _ => least.clone(),
+            };
+            assert_eq!(row_filters(&png, 192), expected, "level {level}");
         }
     }
 

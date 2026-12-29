@@ -796,6 +796,99 @@ pub fn unfilter(filter: Filter, current: &mut [u8], previous: &[u8], stride: usi
     Ok(())
 }
 
+/// The PNG average of two bytes: computed in 9 bits, then truncated.
+const fn average(a: u8, b: u8) -> u8 {
+    (a & b) + ((a ^ b) >> 1)
+}
+
+/// [`paeth`] without leaving 8 bits or branching, so that it vectorizes.
+///
+/// With `p = a + b - c`, the distances to `a` and `b` are `|b - c|` and
+/// `|a - c|`. If `a` and `b` are on the same side of `c`, the distance to `c`
+/// is their sum, so `c` is never nearest; otherwise it is their difference.
+const fn paeth_u8(a: u8, b: u8, c: u8) -> u8 {
+    let (pa, pb) = (b.abs_diff(c), a.abs_diff(c));
+    let nearer = if pa <= pb { a } else { b };
+    let least = if pa <= pb { pa } else { pb };
+    let opposite = (a >= c) != (b >= c);
+    if opposite & (pa.abs_diff(pb) < least) {
+        c
+    } else {
+        nearer
+    }
+}
+
+/// How far a filtered byte is from zero, as a signed one.
+const fn magnitude(byte: u8) -> u8 {
+    let negated = byte.wrapping_neg();
+    if byte < negated { byte } else { negated }
+}
+
+/// What each filter, in [`Filter`]'s order, makes of `N` bytes: the sum of
+/// their magnitudes.
+#[inline]
+fn block_scores<const N: usize>(
+    raw: &[u8; N],
+    left: &[u8; N],
+    above: &[u8; N],
+    above_left: &[u8; N],
+) -> [u32; 5] {
+    let mut sizes = [[0_u8; N]; 5];
+    let [none, sub, up, mean, paeth] = &mut sizes;
+    let neighbours = left.iter().zip(above).zip(above_left);
+    let slots = none.iter_mut().zip(sub).zip(up).zip(mean).zip(paeth);
+    for ((&x, ((&a, &b), &c)), ((((none, sub), up), mean), paeth)) in
+        raw.iter().zip(neighbours).zip(slots)
+    {
+        *none = magnitude(x);
+        *sub = magnitude(x.wrapping_sub(a));
+        *up = magnitude(x.wrapping_sub(b));
+        *mean = magnitude(x.wrapping_sub(average(a, b)));
+        *paeth = magnitude(x.wrapping_sub(paeth_u8(a, b, c)));
+    }
+    sizes.map(|sizes| sizes.iter().map(|&size| u32::from(size)).sum())
+}
+
+/// The sum of absolute differences each filter gives `current`, in
+/// [`Filter`]'s order, all from one pass over the line.
+#[must_use]
+pub fn filter_scores(current: &[u8], previous: &[u8], stride: usize) -> [u64; 5] {
+    const BLOCK: usize = 32;
+    let mut totals = [0_u64; 5];
+    let mut add = |scores: [u32; 5]| {
+        for (total, score) in totals.iter_mut().zip(scores) {
+            *total += u64::from(score);
+        }
+    };
+    // Left of the first pixel is zero (§9.2).
+    for (&x, &b) in current.iter().zip(previous).take(stride) {
+        add(block_scores(&[x], &[0], &[b], &[0]));
+    }
+    let (Some(raw), Some(above)) = (current.get(stride..), previous.get(stride..)) else {
+        return totals;
+    };
+    let blocks = raw
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(current.as_chunks::<BLOCK>().0)
+        .zip(above.as_chunks::<BLOCK>().0)
+        .zip(previous.as_chunks::<BLOCK>().0);
+    for (((x, a), b), c) in blocks {
+        add(block_scores(x, a, b, c));
+    }
+    let done = raw.len() / BLOCK * BLOCK;
+    let rest = raw
+        .iter()
+        .zip(current)
+        .zip(above.iter().zip(previous))
+        .skip(done);
+    for ((&x, &a), (&b, &c)) in rest {
+        add(block_scores(&[x], &[a], &[b], &[c]));
+    }
+    totals
+}
+
 /// Apply a filter, writing the filtered bytes into `out`.
 pub fn apply_filter(
     filter: Filter,
@@ -804,28 +897,40 @@ pub fn apply_filter(
     stride: usize,
     out: &mut Vec<u8>,
 ) {
-    for index in 0..current.len() {
-        let raw = current.get(index).copied().unwrap_or(0);
-        let left = index
-            .checked_sub(stride)
-            .and_then(|i| current.get(i).copied())
-            .unwrap_or(0);
-        let above = previous.get(index).copied().unwrap_or(0);
-        let above_left = index
-            .checked_sub(stride)
-            .and_then(|i| previous.get(i).copied())
-            .unwrap_or(0);
-        let value = match filter {
-            Filter::None => raw,
-            Filter::Sub => raw.wrapping_sub(left),
-            Filter::Up => raw.wrapping_sub(above),
-            Filter::Average => {
-                let mean = ((u16::from(left) + u16::from(above)) / 2) as u8;
-                raw.wrapping_sub(mean)
-            }
-            Filter::Paeth => raw.wrapping_sub(paeth(left, above, above_left)),
-        };
-        out.push(value);
+    // Left of the first pixel is zero (§9.2).
+    let lead = stride.min(current.len());
+    let (first, raw) = current.split_at(lead);
+    let above = previous.get(lead..).unwrap_or_default();
+    let first = first.iter().zip(previous);
+    let left = raw.iter().zip(current);
+    let up = above.iter().zip(previous);
+    match filter {
+        Filter::None => out.extend_from_slice(current),
+        Filter::Sub => {
+            out.extend(first.map(|(&x, _)| x));
+            out.extend(left.map(|(&x, &a)| x.wrapping_sub(a)));
+        }
+        Filter::Up => out.extend(
+            current
+                .iter()
+                .zip(previous)
+                .map(|(&x, &b)| x.wrapping_sub(b)),
+        ),
+        Filter::Average => {
+            out.extend(first.map(|(&x, &b)| x.wrapping_sub(b / 2)));
+            out.extend(
+                left.zip(above)
+                    .map(|((&x, &a), &b)| x.wrapping_sub(average(a, b))),
+            );
+        }
+        Filter::Paeth => {
+            // With nothing to the left, Paeth predicts `above`.
+            out.extend(first.map(|(&x, &b)| x.wrapping_sub(b)));
+            out.extend(
+                left.zip(up)
+                    .map(|((&x, &a), (&b, &c))| x.wrapping_sub(paeth_u8(a, b, c))),
+            );
+        }
     }
 }
 
@@ -1055,6 +1160,54 @@ mod tests {
                 let mut restored = filtered.clone();
                 unfilter(filter, &mut restored, &previous, stride).unwrap();
                 assert_eq!(restored, original, "{filter:?} at stride {stride}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_branchless_predictors_match_the_specification_for_every_input() {
+        for a in 0..=255_u8 {
+            for b in 0..=255_u8 {
+                let mean = ((u16::from(a) + u16::from(b)) / 2) as u8;
+                assert_eq!(average(a, b), mean, "average of {a}, {b}");
+                for c in 0..=255_u8 {
+                    if paeth_u8(a, b, c) != paeth(a, b, c) {
+                        panic!("paeth of {a}, {b}, {c}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_pass_scores_are_those_of_each_filter_applied() {
+        // Lines around the block length, at every stride PNG has, the first
+        // line included; bytes at both ends of the range.
+        let mut state = 7_u32;
+        let mut byte = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let value = (state >> 16) as u8;
+            if value.is_multiple_of(5) { 128 } else { value }
+        };
+        for len in [0, 1, 3, 31, 32, 33, 40, 64, 65, 200, 1027] {
+            let current: Vec<u8> = (0..len).map(|_| byte()).collect();
+            let above: Vec<u8> = (0..len).map(|_| byte()).collect();
+            for previous in [above, vec![0; len]] {
+                for stride in [1, 2, 3, 4, 6, 8] {
+                    let expected: Vec<u64> = (0..5)
+                        .map(|filter| {
+                            let mut out = Vec::new();
+                            let filter = Filter::from_byte(filter).unwrap();
+                            apply_filter(filter, &current, &previous, stride, &mut out);
+                            assert_eq!(out.len(), len);
+                            out.iter()
+                                .map(|&b| u64::from((b as i8).unsigned_abs()))
+                                .sum()
+                        })
+                        .collect();
+                    let scores = filter_scores(&current, &previous, stride);
+                    assert_eq!(scores[..], expected[..], "{len} bytes at stride {stride}");
+                }
             }
         }
     }

@@ -83,6 +83,11 @@ run = "python3 scripts/regenerate-pngsuite-reference.py crates/otf-pixels-codec-
 [tasks.bench]
 run = "cargo bench -p otf-pixels --bench thumbnail && cargo bench -p otf-pixels --bench ops"
 
+# PNG encoding alone, time and size at each kind of level, on a social card, a
+# photo-like picture and a translucent overlay (ADR-0023). About a minute.
+[tasks."bench:png"]
+run = "cargo bench -p otf-pixels --features draw --bench png"
+
 # A short run per target: a regression gate, not a discovery campaign. Any
 # crash fails it. Needs cargo-fuzz. A script because it picks cargo-fuzz's
 # `--target`, which a task string cannot compute (see the script).

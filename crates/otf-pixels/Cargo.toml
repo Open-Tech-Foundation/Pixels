@@ -108,6 +108,12 @@ harness = false
 name = "thumbnail"
 harness = false
 
+# PNG encoding, time and size by level. Its social card is drawn.
+[[bench]]
+name = "png"
+harness = false
+required-features = ["draw"]
+
 # The scaling benchmark is a plain binary, not a libtest harness: it measures
 # how fixed work redistributes across threads rather than timing a micro-op.
 [[bench]]
