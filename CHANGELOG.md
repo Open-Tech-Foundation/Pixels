@@ -6,6 +6,37 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+### Added
+- `Image::from_srgb_premultiplied`: an image from 8-bit RGBA or BGRA with
+  alpha premultiplied in encoded sRGB, as Canvas 2D and an sRGB scene of
+  2D-Engine give, so a rendered frame goes in without conversion.
+- `draw::build_error` turns an error of `otf-2d-engine-draw` into a
+  `PixelsError`. A text box that takes too much work to lay out is
+  `LimitExceeded` with the new `Limit::TextWork`; any other problem is
+  `InvalidArgument`, naming the field. The crate is now a dependency of the
+  `draw` feature, as `draw::engine::draw`.
+- `tsr bench:png`: PNG encoding alone, time and size by level.
+
+### Changed
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.7
+  (`otf-2d-engine-*`) and `otf-fonts-*` 0.11, whose types are part of its
+  API; build scenes with the same versions. Scene bytes stay at version 8,
+  and drawn pixels are unchanged.
+- PNG encoding is faster (ADR-0023). All five filters are scored in one
+  vectorized pass. Levels 1-3 try them on the first two rows and one in four
+  after, and level 0 does not filter. On a drawn 1200 × 630 card, level 1
+  takes 13 ms instead of 42 and the default level 30 ms instead of 60.
+  Levels 4-9 write the same bytes as before; at 1-3 files are up to 7%
+  larger on the pictures measured, and decode to the same pixels.
+
+### Internal
+- `cargo deny` is a gate: `tsr deny`, and a CI job.
+- Every fuzz target reports how many inputs reach what it tests, and
+  `tsr fuzz` fails one under 20%. The decoders start from the codecs' test
+  fixtures, and have generators for what mutation alone rarely reaches.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

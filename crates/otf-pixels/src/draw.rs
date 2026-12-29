@@ -42,8 +42,9 @@ use otf_2d_engine_color::{linear_to_srgb, srgb_to_linear, srgb8_to_linear};
 use otf_2d_engine_cpu::{
     Backdrop, CpuRenderer, PixelFormat as TargetFormat, RenderError, RenderParams, TargetMut,
 };
+use otf_2d_engine_draw::{BuildError, Problem};
 use otf_pixels_core::{
-    ChannelLayout, ImageDescriptor, Op, PixelFormat, PixelsError, Producer, Region, Result,
+    ChannelLayout, ImageDescriptor, Limit, Op, PixelFormat, PixelsError, Producer, Region, Result,
     SampleKind, Tile, TileMut,
 };
 
@@ -59,8 +60,28 @@ pub use otf_2d_engine_scene::{ImageRef, Scene, SceneBuilder, SceneUnit};
 pub mod engine {
     pub use otf_2d_engine_color as color;
     pub use otf_2d_engine_cpu as cpu;
+    pub use otf_2d_engine_draw as draw;
     pub use otf_2d_engine_geom as geom;
     pub use otf_2d_engine_scene as scene;
+}
+
+/// Why `otf-2d-engine-draw` could not build a drawing, as a [`PixelsError`],
+/// for a caller that reports both as one kind of error:
+/// `build(..).map_err(|error| build_error(&error))?`.
+///
+/// A text box that takes more work to lay out than the drawing's limits allow
+/// is [`PixelsError::LimitExceeded`] with [`Limit::TextWork`], so that it can
+/// be told from a mistake in the drawing. The engine stops at the limit, so
+/// `requested` is one more than `allowed`: at least what was needed. Any
+/// other problem is [`PixelsError::InvalidArgument`], naming the field.
+#[must_use]
+pub fn build_error(error: &BuildError) -> PixelsError {
+    match error.problem {
+        Problem::TooMuchWork { limit } => {
+            PixelsError::limit_exceeded(Limit::TextWork, limit.saturating_add(1), limit)
+        }
+        _ => PixelsError::invalid_argument("drawing", error.to_string()),
+    }
 }
 
 /// Where a scene lands on the image: a transform from scene units to image

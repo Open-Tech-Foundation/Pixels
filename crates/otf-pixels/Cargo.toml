@@ -27,6 +27,7 @@ otf-pixels-codec-avif = { workspace = true, optional = true }
 otf-pixels-codec-jxl = { workspace = true, optional = true }
 otf-2d-engine-color = { workspace = true, optional = true }
 otf-2d-engine-cpu = { workspace = true, optional = true }
+otf-2d-engine-draw = { workspace = true, optional = true }
 otf-2d-engine-geom = { workspace = true, optional = true }
 otf-2d-engine-scene = { workspace = true, optional = true }
 
@@ -61,6 +62,7 @@ jxl = ["dep:otf-pixels-codec-jxl"]
 draw = [
     "dep:otf-2d-engine-color",
     "dep:otf-2d-engine-cpu",
+    "dep:otf-2d-engine-draw",
     "dep:otf-2d-engine-geom",
     "dep:otf-2d-engine-scene",
 ]
@@ -73,10 +75,9 @@ image = { version = "0.25", default-features = false }
 fast_image_resize = "6"
 # The frame-protocol test doubles (`testing::read_frames`).
 otf-pixels-core = { workspace = true, features = ["testing"] }
-# The `draw` tests: text and shapes built as a drawing, set in the bundled
-# Noto Sans (SIL OFL), so no font file is checked in here.
-otf-2d-engine-draw = "0.6"
-otf-fonts-bundled = "0.9"
+# The `draw` tests set text in the bundled Noto Sans (SIL OFL), so no font
+# file is checked in here.
+otf-fonts-bundled = "0.11"
 
 [[example]]
 name = "text_watermark"
@@ -106,6 +107,12 @@ harness = false
 [[bench]]
 name = "thumbnail"
 harness = false
+
+# PNG encoding, time and size by level. Its social card is drawn.
+[[bench]]
+name = "png"
+harness = false
+required-features = ["draw"]
 
 # The scaling benchmark is a plain binary, not a libtest harness: it measures
 # how fixed work redistributes across threads rather than timing a micro-op.

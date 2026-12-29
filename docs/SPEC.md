@@ -43,7 +43,9 @@ implementation detail and may change without notice.
 - Renderer pixels: `Image::to_linear_premultiplied` and
   `Image::from_linear_premultiplied` convert to and from 8-bit RGBA/BGRA
   premultiplied in linear light (sRGB of linear × alpha; not sRGB × alpha),
-  the form otf-2d-engine samples and writes.
+  the form otf-2d-engine samples and writes for a linear-light scene.
+  `Image::from_srgb_premultiplied` takes the usual sRGB × alpha, which
+  Canvas 2D and an sRGB scene give.
 - Perceptual hashes: `Image::image_hash` gives `imagehash`'s aHash, dHash
   or pHash (64-bit, same hex form); `ImageHash::distance` is the Hamming
   distance.

@@ -130,7 +130,7 @@ The format is identified from the file's first bytes, never from its name.
 | Compositing (gravity, tiling, sharp's 25 blend modes) | `composite_overlays`, `composite`, `composite_with` |
 | Animation (open with `OpenOptions::with_animated(true)`; every op applies to each frame) | `frame_count`, `first_frame`, `frame`, `into_strip`, `with_loop_count`, `with_frame_duration(s)`, `OpenOptions::with_frames` |
 | Compare and fingerprint | `diff` (pixelmatch-compatible visual diff), `image_hash` (aHash, dHash, pHash; `imagehash`-compatible), `thumbhash` / `from_thumbhash` placeholders |
-| Interop | `to_linear_premultiplied` / `from_linear_premultiplied` (2D-Engine's premultiplied RGBA/BGRA), `read_jpeg_header` (incl. CMYK, for embedding JPEGs unchanged) |
+| Interop | `from_srgb_premultiplied` (rendered frames, sRGB × alpha), `to_linear_premultiplied` / `from_linear_premultiplied` (2D-Engine's linear-light premultiplied RGBA/BGRA), `read_jpeg_header` (incl. CMYK, for embedding JPEGs unchanged) |
 | Drawing (`draw` feature: shapes, text, images, shadows and blend modes from any 2D-Engine scene, rendered tile by tile) | `draw(scene, DrawPlacement)`, `Image::create`, `DrawScene`, `DrawImages` |
 | Output | `output(format, options)` then `bytes()` or `write(sink)` |
 
@@ -183,7 +183,9 @@ GPU compute is planned for v2 ([ADR-0007](https://github.com/Open-Tech-Foundatio
 tsr ci        # fmt, clippy, tests, docs, feature combinations
 tsr interop   # cross-check output against the reference libraries
 tsr fuzz      # a short run of every fuzz target (nightly + cargo-fuzz)
+tsr deny      # licences, advisories and sources of every dependency (cargo-deny)
 tsr bench     # benchmarks, compared with libvips when it is installed
+tsr bench:png # PNG encoding, time and size by level
 ```
 
 Tasks are defined in `tasks.toml` and run with [tsr](https://tsr.opentechf.org).

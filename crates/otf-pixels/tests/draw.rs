@@ -30,10 +30,11 @@ use otf_pixels::draw::engine::scene::{BoxShadow, FillRule, Paint, Sampling};
 use otf_pixels::draw::otf_fonts_core::{Collection, Font};
 use otf_pixels::draw::{
     Affine, BlendSpace, Color, ImageRef, ImageSource, ImageView, Scene, SceneBuilder, SceneUnit,
+    build_error,
 };
 use otf_pixels::{
-    Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
-    ImageDescriptor, OpenOptions, PixelFormat,
+    Cancel, ChannelOrder, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format,
+    Image, ImageDescriptor, Limit, OpenOptions, PixelFormat, PixelsError,
 };
 
 const WIDTH: u32 = 320;
@@ -1114,6 +1115,86 @@ fn placements_that_cannot_be_inverted_or_are_not_finite_are_errors() {
             "{placement:?}"
         );
     }
+}
+
+/// The error of building a drawing of `text` within `limits`.
+fn build_text(text: &str, size: f32, limits: &draw::Limits) -> Result<(), PixelsError> {
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = vec![Step::Text(TextBox {
+        width: Some(100.0),
+        ..TextBox::new(
+            text,
+            0.0,
+            0.0,
+            FontSpec::new("Noto Sans", size),
+            Color::BLACK,
+        )
+    })];
+    let mut scene = Scene::new();
+    draw::build(&drawing, &mut scene, &Resources::fonts(fonts()), limits)
+        .map_err(|error| build_error(&error))
+}
+
+#[test]
+fn text_that_takes_too_much_work_is_a_limit_error() {
+    let limits = draw::Limits {
+        text_work: 10,
+        ..draw::Limits::default()
+    };
+    let text = "more words than ten steps can lay out";
+    let error = build_text(text, 20.0, &limits).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::LimitExceeded);
+    assert!(
+        matches!(
+            error,
+            PixelsError::LimitExceeded {
+                limit: Limit::TextWork,
+                requested: 11,
+                allowed: 10,
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("text_work"), "{error}");
+    build_text(text, 20.0, &draw::Limits::default()).unwrap();
+}
+
+#[test]
+fn any_other_mistake_in_a_drawing_names_its_field() {
+    let error = build_text("text", f32::NAN, &draw::Limits::default()).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidArgument);
+    assert!(error.to_string().contains("steps[0]"), "{error}");
+}
+
+#[test]
+fn a_frame_the_engine_rendered_goes_in_as_it_is() {
+    use otf_pixels::draw::engine::cpu::{CpuRenderer, PixelFormat as Target, Pixmap, RenderParams};
+    let scene = layered(BlendSpace::Srgb, BlendMode::Multiply);
+    let mut frame = Pixmap::new(WIDTH, HEIGHT, Target::Rgba8Premul);
+    CpuRenderer::new()
+        .render(
+            &scene,
+            &mut frame.as_target(),
+            &RenderParams::new(WIDTH, HEIGHT),
+        )
+        .unwrap();
+    let stride = WIDTH as usize * 4;
+    let image =
+        Image::from_srgb_premultiplied(WIDTH, HEIGHT, stride, ChannelOrder::Rgba, frame.data());
+    let pixels = raw(image.unwrap());
+    // Premultiplied again it is the frame, bit for bit.
+    let mut alphas = [0; 3];
+    for (straight, stored) in pixels.chunks_exact(4).zip(frame.data().chunks_exact(4)) {
+        let alpha = u32::from(straight[3]);
+        let again = |c: u8| ((u32::from(c) * alpha + 127) / 255) as u8;
+        let [r, g, b] = [0, 1, 2].map(|i| again(straight[i]));
+        assert_eq!([r, g, b, straight[3]], stored);
+        alphas[usize::from(alpha > 0) + usize::from(alpha == 255)] += 1;
+    }
+    assert!(
+        alphas.iter().all(|&n| n > 100),
+        "clear, translucent and opaque pixels: {alphas:?}"
+    );
 }
 
 #[test]

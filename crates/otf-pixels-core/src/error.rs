@@ -83,6 +83,9 @@ pub enum Limit {
     ///
     /// [`Limits::max_animation_pixels`]: crate::Limits::max_animation_pixels
     MaxAnimationPixels,
+    /// Laying out a drawing's text box takes more steps than the drawing's
+    /// own limits allow (otf-2d-engine-draw's `Limits::text_work`).
+    TextWork,
 }
 
 impl Limit {
@@ -94,6 +97,7 @@ impl Limit {
             Self::Dimension => "dimension",
             Self::MaxFrames => "max_frames",
             Self::MaxAnimationPixels => "max_animation_pixels",
+            Self::TextWork => "text_work",
         }
     }
 }

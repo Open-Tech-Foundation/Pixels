@@ -1,5 +1,10 @@
-//! Premultiplied alpha in linear light, as renderers that blend in linear
-//! light (otf-2d-engine among them) take and give 8-bit pixels.
+//! Premultiplied alpha, as renderers take and give 8-bit pixels: in linear
+//! light, both ways, and in encoded sRGB, for input.
+//!
+//! # Linear light
+//!
+//! What renderers that blend in linear light use (otf-2d-engine for a
+//! linear-light scene).
 //!
 //! Each colour byte is the sRGB encoding of (linear colour × alpha); alpha
 //! is linear. This is not the usual "sRGB byte × alpha": the two agree on
@@ -7,6 +12,12 @@
 //! 128 there). The arithmetic is the engine's, in `f32`: its exact
 //! 256-entry sRGB decode, alpha as `a / 255`, and an encode rounded to
 //! nearest. Both directions are 256 × 256 tables built once.
+//!
+//! # Encoded sRGB
+//!
+//! The usual form, "sRGB byte × alpha": what CSS, Canvas 2D and an sRGB scene
+//! of otf-2d-engine give. Straight again, a byte is `c × 255 / a`, rounded to
+//! nearest, also from a table.
 
 #![allow(
     clippy::indexing_slicing,
@@ -103,6 +114,32 @@ fn tables() -> &'static Tables {
     })
 }
 
+/// What premultiplied pixels were multiplied in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Space {
+    /// Linear light, then encoded.
+    Linear,
+    /// The encoded sRGB values.
+    Srgb,
+}
+
+/// The `[alpha][byte]` table from premultiplied in `space` to straight.
+fn straight_table(space: Space) -> &'static [u8] {
+    static SRGB: OnceLock<Vec<u8>> = OnceLock::new();
+    match space {
+        Space::Linear => &tables().unpremultiply,
+        Space::Srgb => SRGB.get_or_init(|| {
+            let mut table = vec![0; 256 * 256];
+            for a in 1..256 {
+                for c in 0..256 {
+                    table[a * 256 + c] = ((c * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+            table
+        }),
+    }
+}
+
 /// Straight-alpha RGBA8 to linear-premultiplied pixels in `order`.
 pub(crate) fn premultiply(
     width: u32,
@@ -131,7 +168,7 @@ pub(crate) fn premultiply(
     }
 }
 
-/// Linear-premultiplied pixels (rows `stride` apart, in `order`) to packed
+/// Pixels premultiplied in `space` (rows `stride` apart, in `order`) to packed
 /// straight-alpha RGBA8. Alpha 0 becomes transparent black; a colour above
 /// its alpha, which premultiplied data cannot hold, clamps to 255.
 pub(crate) fn unpremultiply(
@@ -139,6 +176,7 @@ pub(crate) fn unpremultiply(
     height: u32,
     stride: usize,
     order: ChannelOrder,
+    space: Space,
     pixels: &[u8],
 ) -> Result<Vec<u8>> {
     let row_bytes = width as usize * 4;
@@ -163,10 +201,18 @@ pub(crate) fn unpremultiply(
             ),
         ));
     };
-    let table = &tables().unpremultiply;
+    let table = straight_table(space);
     let mut out = Vec::with_capacity(row_bytes * height as usize);
     for row in pixels[..needed].chunks(stride).take(height as usize) {
-        for pixel in row[..row_bytes].chunks_exact(4) {
+        let row = &row[..row_bytes];
+        // An opaque row is the same either way, and a rendered page is
+        // mostly those.
+        let opaque = || row.chunks_exact(4).fold(255, |all, p| all & p[3]) == 255;
+        if order == ChannelOrder::Rgba && opaque() {
+            out.extend_from_slice(row);
+            continue;
+        }
+        for pixel in row.chunks_exact(4) {
             let a = pixel[3];
             let base = usize::from(a) * 256;
             let [first, g, third] =
@@ -201,7 +247,7 @@ mod tests {
     fn bgra_swaps_red_and_blue_both_ways() {
         let out = premultiply(1, 1, vec![255, 0, 0, 255], ChannelOrder::Bgra);
         assert_eq!(out.pixels, [0, 0, 255, 255]);
-        let back = unpremultiply(1, 1, 4, ChannelOrder::Bgra, &out.pixels).unwrap();
+        let back = unpremultiply(1, 1, 4, ChannelOrder::Bgra, Space::Linear, &out.pixels).unwrap();
         assert_eq!(back, [255, 0, 0, 255]);
     }
 
@@ -210,23 +256,63 @@ mod tests {
         for c in 0..=255_u8 {
             let opaque = premultiply(1, 1, vec![c, c, c, 255], ChannelOrder::Rgba);
             assert_eq!(
-                unpremultiply(1, 1, 4, ChannelOrder::Rgba, &opaque.pixels).unwrap()[0],
+                unpremultiply(1, 1, 4, ChannelOrder::Rgba, Space::Linear, &opaque.pixels).unwrap()
+                    [0],
                 c
             );
             // At alpha 128 an encoded step spans at most a few straight ones.
             let half = premultiply(1, 1, vec![c, c, c, 128], ChannelOrder::Rgba);
-            let back = unpremultiply(1, 1, 4, ChannelOrder::Rgba, &half.pixels).unwrap()[0];
+            let back =
+                unpremultiply(1, 1, 4, ChannelOrder::Rgba, Space::Linear, &half.pixels).unwrap()[0];
             assert!(back.abs_diff(c) <= 6, "{c} came back {back}");
         }
+    }
+
+    #[test]
+    fn encoded_srgb_comes_back_straight_for_every_colour_and_alpha() {
+        for a in 0..=255_u8 {
+            for c in 0..=255_u8 {
+                let alpha = u32::from(a);
+                let stored = ((u32::from(c) * alpha + 127) / 255) as u8;
+                let out = unpremultiply(
+                    1,
+                    1,
+                    4,
+                    ChannelOrder::Rgba,
+                    Space::Srgb,
+                    &[stored, 0, stored, a],
+                )
+                .unwrap();
+                let straight = out[0];
+                assert_eq!(out, [straight, 0, straight, a]);
+                if a == 0 {
+                    assert_eq!(straight, 0);
+                    continue;
+                }
+                // As near as 8 bits hold it: half a stored step, and what
+                // was stored is what it premultiplies to again.
+                let near = 128_u32.div_ceil(alpha) + 1;
+                assert!(
+                    u32::from(straight.abs_diff(c)) <= near,
+                    "{c} at {a} came back {straight}"
+                );
+                let again = ((u32::from(straight) * alpha + 127) / 255) as u8;
+                assert_eq!(again, stored, "{c} at {a}");
+            }
+        }
+        // A colour above its alpha is not a premultiplied one: it clamps.
+        let above = [200, 90, 0, 100];
+        let out = unpremultiply(1, 1, 4, ChannelOrder::Rgba, Space::Srgb, &above).unwrap();
+        assert_eq!(out, [255, 230, 0, 100]);
     }
 
     #[test]
     fn strides_are_honoured_and_checked() {
         // Two rows of one pixel, 8 bytes apart, padding ignored.
         let pixels = [188, 188, 188, 128, 9, 9, 9, 9, 255, 0, 0, 255];
-        let out = unpremultiply(1, 2, 8, ChannelOrder::Rgba, &pixels).unwrap();
+        let out = unpremultiply(1, 2, 8, ChannelOrder::Rgba, Space::Linear, &pixels).unwrap();
         assert_eq!(out, [255, 255, 255, 128, 255, 0, 0, 255]);
-        assert!(unpremultiply(2, 1, 4, ChannelOrder::Rgba, &[0; 8]).is_err());
-        assert!(unpremultiply(1, 2, 8, ChannelOrder::Rgba, &[0; 11]).is_err());
+        assert!(unpremultiply(2, 1, 4, ChannelOrder::Rgba, Space::Linear, &[0; 8]).is_err());
+        assert!(unpremultiply(1, 2, 8, ChannelOrder::Rgba, Space::Linear, &[0; 11]).is_err());
     }
 }
