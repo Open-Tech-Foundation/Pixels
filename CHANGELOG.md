@@ -25,7 +25,7 @@ versioning: [SemVer](https://semver.org/).
 - PNG encoding is faster (ADR-0023). All five filters are scored in one
   vectorized pass. Levels 1-3 try them on the first two rows and one in four
   after, and level 0 does not filter. On a drawn 1200 × 630 card, level 1
-  takes 12 ms instead of 45 and the default level 33 ms instead of 63.
+  takes 13 ms instead of 42 and the default level 30 ms instead of 60.
   Levels 4-9 write the same bytes as before; at 1-3 files are up to 7%
   larger on the pictures measured, and decode to the same pixels.
 

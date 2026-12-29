@@ -52,21 +52,22 @@ right depends on the picture. Sampling is never far off.
 ## Consequences
 
 - Times in ms and sizes in bytes, single-threaded, i7-8700K, 1200 × 630
-  (`tsr bench:png`; the best of several runs on a busy machine):
+  (`tsr bench:png` on an idle machine, 2026-12-30; before is the same
+  benchmark on the old encoder):
 
   | Picture | Level | Before | After | Size before | Size after |
   |---|---:|---:|---:|---:|---:|
-  | Card | 0 | 42.5 | 6.8 | 3,024,928 | 3,024,928 |
-  | | 1 | 44.8 | 11.7 | 53,294 | 55,441 |
-  | | 3 | 44.9 | 12.2 | 52,157 | 54,439 |
-  | | 7 (default) | 63.4 | 33.0 | 49,806 | 49,806 |
-  | | 9 | 106.3 | 77.3 | 47,542 | 47,542 |
-  | Photo-like | 0 | 34.5 | 5.3 | 2,268,868 | 2,268,868 |
-  | | 1 | 89.9 | 67.2 | 978,679 | 978,679 |
-  | | 7 | 532.7 | 532.3 | 889,985 | 889,985 |
-  | Overlay | 0 | 39.4 | 5.9 | 3,024,928 | 3,024,928 |
-  | | 1 | 47.0 | 14.7 | 82,526 | 88,018 |
-  | | 7 | 105.8 | 78.1 | 62,342 | 62,342 |
+  | Card | 0 | 37.8 | 6.9 | 3,024,928 | 3,024,928 |
+  | | 1 | 41.5 | 12.6 | 53,294 | 55,441 |
+  | | 3 | 42.3 | 13.3 | 52,157 | 54,439 |
+  | | 7 (default) | 60.3 | 29.6 | 49,806 | 49,806 |
+  | | 9 | 102.3 | 62.5 | 47,542 | 47,542 |
+  | Photo-like | 0 | 31.5 | 5.5 | 2,268,868 | 2,268,868 |
+  | | 1 | 86.4 | 59.3 | 978,679 | 978,679 |
+  | | 7 | 557.6 | 508.8 | 889,985 | 889,985 |
+  | Overlay | 0 | 39.6 | 6.0 | 3,024,928 | 3,024,928 |
+  | | 1 | 46.2 | 15.5 | 82,526 | 88,018 |
+  | | 7 | 102.7 | 68.0 | 62,342 | 62,342 |
 
 - Files at levels 4–9 are the same bytes as before. At 0–3 they change, as
   SPEC §Guarantees 2 allows across versions, and decode to the same pixels.
