@@ -70,6 +70,18 @@ jobs:
       # The task installs 1.98.1 itself, so it runs the same way locally.
       - run: tsr msrv
 
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr deny
+
   interop:
     name: reference interop
     runs-on: ubuntu-latest

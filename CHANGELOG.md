@@ -29,6 +29,12 @@ versioning: [SemVer](https://semver.org/).
   Levels 4-9 write the same bytes as before; at 1-3 files are up to 7%
   larger on the pictures measured, and decode to the same pixels.
 
+### Internal
+- `cargo deny` is a gate: `tsr deny`, and a CI job.
+- Every fuzz target reports how many inputs reach what it tests, and
+  `tsr fuzz` fails one under 20%. The decoders start from the codecs' test
+  fixtures, and have generators for what mutation alone rarely reaches.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

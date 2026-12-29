@@ -10,6 +10,8 @@
 //!
 //! Each frame after the first repaints a rectangle the input chooses, so the
 //! encoders' changed-rectangle and blending paths are what is fuzzed.
+//!
+//! An input reaches the target if it makes an animation that comes back.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -17,6 +19,7 @@ use otf_pixels_codec_gif::{GifDecoder, GifEncoder};
 use otf_pixels_codec_jxl::{JxlDecoder, JxlEncoder};
 use otf_pixels_codec_webp::{WebPDecoder, WebPEncoder};
 use otf_pixels_core::{Decoder, EncodeOptions, Encoder, ImageDescriptor, Limits, PixelFormat};
+use otf_pixels_fuzz::record;
 
 /// Bytes taken from the input in order, zero once it runs out.
 struct Take<'a>(&'a [u8]);
@@ -38,10 +41,14 @@ fuzz_target!(|data: &[u8]| {
     let count = usize::from(take.byte()) % 6 + 1;
     let alpha = take.byte() % 2 == 1;
     let codec = take.byte() % 4;
-    let format = if alpha { PixelFormat::Rgba8 } else { PixelFormat::Rgb8 };
+    let format = if alpha {
+        PixelFormat::Rgba8
+    } else {
+        PixelFormat::Rgb8
+    };
     let channels = format.channels();
     let Ok(descriptor) = ImageDescriptor::new(width, height, format) else {
-        return;
+        return record(false);
     };
     let len = descriptor.byte_len().unwrap_or(0);
 
@@ -101,8 +108,16 @@ fuzz_target!(|data: &[u8]| {
             .chunks_exact(channels)
             .flat_map(|p| {
                 let a = if channels == 4 { p[3] } else { 255 };
-                let a = if gif { if a < 128 { 0 } else { 255 } } else { a };
-                if a == 0 { [0, 0, 0, 0] } else { [p[0], p[1], p[2], a] }
+                let a = if gif {
+                    if a < 128 { 0 } else { 255 }
+                } else {
+                    a
+                };
+                if a == 0 {
+                    [0, 0, 0, 0]
+                } else {
+                    [p[0], p[1], p[2], a]
+                }
             })
             .collect()
     };
@@ -112,7 +127,11 @@ fuzz_target!(|data: &[u8]| {
     let jxl = codec == 3;
     let mut expected: Vec<(Vec<u8>, u32)> = Vec::new();
     for (frame, &duration) in frames.iter().zip(&durations) {
-        let frame = if jxl { frame.clone() } else { shown(frame, channels) };
+        let frame = if jxl {
+            frame.clone()
+        } else {
+            shown(frame, channels)
+        };
         match expected.last_mut() {
             Some((last, total)) if *last == frame => *total += duration,
             _ => expected.push((frame, duration)),
@@ -122,7 +141,11 @@ fuzz_target!(|data: &[u8]| {
     let mut elapsed = 0_u32;
     let mut written = 0_u32;
     for ((info, pixels), (want, duration)) in decoded.iter().zip(&expected) {
-        let got = if jxl { pixels.clone() } else { shown(pixels, out.pixel.channels()) };
+        let got = if jxl {
+            pixels.clone()
+        } else {
+            shown(pixels, out.pixel.channels())
+        };
         elapsed += duration;
         if gif {
             let cs = (elapsed + 5) / 10;
@@ -145,4 +168,5 @@ fuzz_target!(|data: &[u8]| {
             assert!(got == *want, "a lossless frame changed");
         }
     }
+    record(true);
 });

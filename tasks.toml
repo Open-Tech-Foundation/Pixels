@@ -88,14 +88,20 @@ run = "cargo bench -p otf-pixels --bench thumbnail && cargo bench -p otf-pixels 
 [tasks."bench:png"]
 run = "cargo bench -p otf-pixels --features draw --bench png"
 
+# Advisories, licences, duplicate font stacks and sources of every dependency
+# (deny.toml). Needs cargo-deny.
+[tasks.deny]
+run = "cargo deny check"
+
 # A short run per target: a regression gate, not a discovery campaign. Any
-# crash fails it. Needs cargo-fuzz. A script because it picks cargo-fuzz's
+# crash fails it, and so does a target that fewer than 20% of its inputs
+# reach. Needs cargo-fuzz. A script because it picks cargo-fuzz's
 # `--target`, which a task string cannot compute (see the script).
 [tasks.fuzz]
 run = "./scripts/fuzz.sh"
 
 # What a pull request must pass, needing nothing beyond a Rust toolchain and
-# Python. `interop`, `msrv` and `fuzz` need extra tools and run as their own CI
-# jobs; `references` and `bench` are local only.
+# Python. `interop`, `msrv`, `deny` and `fuzz` need extra tools and run as their
+# own CI jobs; `references` and `bench` are local only.
 [tasks.ci]
 deps = ["fmt", "clippy", "tables", "readmes", "test", "test:doc", "doc", "features"]

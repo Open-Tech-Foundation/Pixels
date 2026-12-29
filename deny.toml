@@ -1,0 +1,37 @@
+# cargo-deny: the supply-chain gate. Run as `cargo deny check` (`tsr deny`).
+# The same rules as otf-fonts and 2D-Engine, whose crates `draw` builds on.
+
+[graph]
+# `draw` brings in most of what is not ours.
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The project ships under Apache-2.0. The list is that of otf-fonts.
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# One Fontations generation across the ecosystem: two would put two kinds of
+# font in one program.
+deny = [
+    { name = "read-fonts", deny-multiple-versions = true },
+    { name = "skrifa", deny-multiple-versions = true },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -5,11 +5,14 @@
 //! is a raster we chose rather than bytes an attacker chose. It is the
 //! differential check the corpus tests cannot express: every raster, not just
 //! the handful in the test suite.
+//!
+//! An input reaches the target if it makes a picture that comes back.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use otf_pixels_codec_png::{Level, PngDecoder, PngEncoder};
 use otf_pixels_core::{Decoder, Encoder, ImageDescriptor, Limits, PixelFormat};
+use otf_pixels_fuzz::{raster, record};
 
 const FORMATS: [PixelFormat; 7] = [
     PixelFormat::Gray8,
@@ -22,32 +25,34 @@ const FORMATS: [PixelFormat; 7] = [
 ];
 
 fuzz_target!(|data: &[u8]| {
-    // The first three bytes choose the shape; the rest are the pixels.
+    // The first three bytes choose the shape and level; the rest are the pixels.
     let Some((&w, rest)) = data.split_first() else {
-        return;
+        return record(false);
     };
     let Some((&h, rest)) = rest.split_first() else {
-        return;
+        return record(false);
     };
     let Some((&f, pixels)) = rest.split_first() else {
-        return;
+        return record(false);
     };
     let format = FORMATS[f as usize % FORMATS.len()];
+    // Every level: they differ in which rows try every filter (ADR-0023).
+    let level = Level::new(f / FORMATS.len() as u8 % 10).expect("0..=9");
     let width = u32::from(w) % 64 + 1;
     let height = u32::from(h) % 64 + 1;
 
     let Ok(descriptor) = ImageDescriptor::new(width, height, format) else {
-        return;
+        return record(false);
     };
     let Some(len) = descriptor.byte_len() else {
-        return;
+        return record(false);
     };
-    if pixels.len() < len {
-        return;
-    }
-    let raster = &pixels[..len];
+    let Some(raster) = raster(pixels, len) else {
+        return record(false);
+    };
+    let raster = &raster[..];
 
-    let mut encoder = PngEncoder::with_level(Level::FAST);
+    let mut encoder = PngEncoder::with_level(level);
     let mut png: Vec<u8> = Vec::new();
     encoder.write_header(&descriptor, &mut png).expect("header");
     for row in raster.chunks_exact(descriptor.row_bytes()) {
@@ -62,5 +67,9 @@ fuzz_target!(|data: &[u8]| {
         decoder.read_row(&mut row).expect("our own PNG must decode");
         back.extend_from_slice(&row);
     }
-    assert_eq!(back, raster, "{format} {width}x{height} did not round-trip");
+    assert_eq!(
+        back, raster,
+        "{format} {width}x{height} at {level:?} did not round-trip"
+    );
+    record(true);
 });

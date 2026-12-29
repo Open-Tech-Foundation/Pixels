@@ -12,11 +12,14 @@
 //!
 //! Fidelity is checked where it can be checked properly: against libjpeg, in
 //! `scripts/check-jpeg-interop.sh`.
+//!
+//! An input reaches the target if it makes a picture that comes back.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use otf_pixels_codec_jpeg::{JpegDecoder, JpegEncoder, Subsampling};
 use otf_pixels_core::{Decoder, Encoder, ImageDescriptor, Limits, PixelFormat};
+use otf_pixels_fuzz::{raster, record};
 
 /// The formats a JPEG encoder accepts. The alpha-bearing ones are composited
 /// on the way in, so they come back with fewer channels by design.
@@ -36,16 +39,16 @@ const SUBSAMPLINGS: [Subsampling; 3] = [
 fuzz_target!(|data: &[u8]| {
     // The first four bytes choose the shape and settings; the rest are pixels.
     let Some((&w, rest)) = data.split_first() else {
-        return;
+        return record(false);
     };
     let Some((&h, rest)) = rest.split_first() else {
-        return;
+        return record(false);
     };
     let Some((&f, rest)) = rest.split_first() else {
-        return;
+        return record(false);
     };
     let Some((&q, pixels)) = rest.split_first() else {
-        return;
+        return record(false);
     };
     let format = FORMATS[f as usize % FORMATS.len()];
     let subsampling = SUBSAMPLINGS[(f as usize / FORMATS.len()) % SUBSAMPLINGS.len()];
@@ -54,22 +57,24 @@ fuzz_target!(|data: &[u8]| {
     let quality = q % 100 + 1;
 
     let Ok(descriptor) = ImageDescriptor::new(width, height, format) else {
-        return;
+        return record(false);
     };
     let Some(len) = descriptor.byte_len() else {
-        return;
+        return record(false);
     };
-    if pixels.len() < len {
-        return;
-    }
-    let raster = &pixels[..len];
+    let Some(raster) = raster(pixels, len) else {
+        return record(false);
+    };
+    let raster = &raster[..];
 
     let Ok(encoder) = JpegEncoder::with_quality(quality) else {
-        return;
+        return record(false);
     };
     let mut encoder = encoder.with_subsampling(subsampling);
     let mut jpeg: Vec<u8> = Vec::new();
-    encoder.write_header(&descriptor, &mut jpeg).expect("header");
+    encoder
+        .write_header(&descriptor, &mut jpeg)
+        .expect("header");
     for row in raster.chunks_exact(descriptor.row_bytes()) {
         encoder.write_row(row, &mut jpeg).expect("row");
     }
@@ -98,4 +103,5 @@ fuzz_target!(|data: &[u8]| {
             .read_row(&mut row)
             .unwrap_or_else(|e| panic!("our own JPEG must decode row {index}: {e}"));
     }
+    record(true);
 });

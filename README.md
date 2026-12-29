@@ -183,6 +183,7 @@ GPU compute is planned for v2 ([ADR-0007](https://github.com/Open-Tech-Foundatio
 tsr ci        # fmt, clippy, tests, docs, feature combinations
 tsr interop   # cross-check output against the reference libraries
 tsr fuzz      # a short run of every fuzz target (nightly + cargo-fuzz)
+tsr deny      # licences, advisories and sources of every dependency (cargo-deny)
 tsr bench     # benchmarks, compared with libvips when it is installed
 tsr bench:png # PNG encoding, time and size by level
 ```
