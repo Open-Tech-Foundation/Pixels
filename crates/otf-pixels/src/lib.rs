@@ -1880,7 +1880,50 @@ impl Image {
         pixels: &[u8],
     ) -> Result<Self> {
         let descriptor = ImageDescriptor::new(width, height, PixelFormat::Rgba8)?;
-        let straight = premultiply::unpremultiply(width, height, stride, order, pixels)?;
+        let straight = premultiply::unpremultiply(
+            width,
+            height,
+            stride,
+            order,
+            premultiply::Space::Linear,
+            pixels,
+        )?;
+        Self::from_raw(descriptor, straight)
+    }
+
+    /// An image from 8-bit pixels with alpha premultiplied in encoded sRGB,
+    /// the usual "sRGB byte × alpha", rows `stride` bytes apart: what
+    /// Canvas 2D, most windowing systems and an sRGB scene of otf-2d-engine
+    /// give, so that a rendered frame goes in as it is.
+    ///
+    /// The image is straight-alpha sRGB RGBA8, like any other. Opaque pixels
+    /// are exact; a translucent colour is as near as its premultiplied byte
+    /// holds it; a fully transparent pixel is transparent black.
+    ///
+    /// For pixels multiplied in linear light, use
+    /// [`Image::from_linear_premultiplied`]; for straight ones,
+    /// [`Image::from_raw`].
+    ///
+    /// # Errors
+    ///
+    /// [`PixelsError::InvalidArgument`] if `stride` is shorter than a row
+    /// or `pixels` too short for `height` rows.
+    pub fn from_srgb_premultiplied(
+        width: u32,
+        height: u32,
+        stride: usize,
+        order: ChannelOrder,
+        pixels: &[u8],
+    ) -> Result<Self> {
+        let descriptor = ImageDescriptor::new(width, height, PixelFormat::Rgba8)?;
+        let straight = premultiply::unpremultiply(
+            width,
+            height,
+            stride,
+            order,
+            premultiply::Space::Srgb,
+            pixels,
+        )?;
         Self::from_raw(descriptor, straight)
     }
 

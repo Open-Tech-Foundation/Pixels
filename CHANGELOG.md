@@ -7,6 +7,9 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `Image::from_srgb_premultiplied`: an image from 8-bit RGBA or BGRA with
+  alpha premultiplied in encoded sRGB, as Canvas 2D and an sRGB scene of
+  2D-Engine give, so a rendered frame goes in without conversion.
 - `draw::build_error` turns an error of `otf-2d-engine-draw` into a
   `PixelsError`. A text box that takes too much work to lay out is
   `LimitExceeded` with the new `Limit::TextWork`; any other problem is

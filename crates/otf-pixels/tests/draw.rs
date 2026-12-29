@@ -33,8 +33,8 @@ use otf_pixels::draw::{
     build_error,
 };
 use otf_pixels::{
-    Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
-    ImageDescriptor, Limit, OpenOptions, PixelFormat, PixelsError,
+    Cancel, ChannelOrder, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format,
+    Image, ImageDescriptor, Limit, OpenOptions, PixelFormat, PixelsError,
 };
 
 const WIDTH: u32 = 320;
@@ -1164,6 +1164,37 @@ fn any_other_mistake_in_a_drawing_names_its_field() {
     let error = build_text("text", f32::NAN, &draw::Limits::default()).unwrap_err();
     assert_eq!(error.code(), ErrorCode::InvalidArgument);
     assert!(error.to_string().contains("steps[0]"), "{error}");
+}
+
+#[test]
+fn a_frame_the_engine_rendered_goes_in_as_it_is() {
+    use otf_pixels::draw::engine::cpu::{CpuRenderer, PixelFormat as Target, Pixmap, RenderParams};
+    let scene = layered(BlendSpace::Srgb, BlendMode::Multiply);
+    let mut frame = Pixmap::new(WIDTH, HEIGHT, Target::Rgba8Premul);
+    CpuRenderer::new()
+        .render(
+            &scene,
+            &mut frame.as_target(),
+            &RenderParams::new(WIDTH, HEIGHT),
+        )
+        .unwrap();
+    let stride = WIDTH as usize * 4;
+    let image =
+        Image::from_srgb_premultiplied(WIDTH, HEIGHT, stride, ChannelOrder::Rgba, frame.data());
+    let pixels = raw(image.unwrap());
+    // Premultiplied again it is the frame, bit for bit.
+    let mut alphas = [0; 3];
+    for (straight, stored) in pixels.chunks_exact(4).zip(frame.data().chunks_exact(4)) {
+        let alpha = u32::from(straight[3]);
+        let again = |c: u8| ((u32::from(c) * alpha + 127) / 255) as u8;
+        let [r, g, b] = [0, 1, 2].map(|i| again(straight[i]));
+        assert_eq!([r, g, b, straight[3]], stored);
+        alphas[usize::from(alpha > 0) + usize::from(alpha == 255)] += 1;
+    }
+    assert!(
+        alphas.iter().all(|&n| n > 100),
+        "clear, translucent and opaque pixels: {alphas:?}"
+    );
 }
 
 #[test]
