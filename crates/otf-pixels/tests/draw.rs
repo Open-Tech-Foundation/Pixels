@@ -30,10 +30,11 @@ use otf_pixels::draw::engine::scene::{BoxShadow, FillRule, Paint, Sampling};
 use otf_pixels::draw::otf_fonts_core::{Collection, Font};
 use otf_pixels::draw::{
     Affine, BlendSpace, Color, ImageRef, ImageSource, ImageView, Scene, SceneBuilder, SceneUnit,
+    build_error,
 };
 use otf_pixels::{
     Cancel, DrawImages, DrawPlacement, DrawScene, EncodeOptions, ErrorCode, Format, Image,
-    ImageDescriptor, OpenOptions, PixelFormat,
+    ImageDescriptor, Limit, OpenOptions, PixelFormat, PixelsError,
 };
 
 const WIDTH: u32 = 320;
@@ -1114,6 +1115,55 @@ fn placements_that_cannot_be_inverted_or_are_not_finite_are_errors() {
             "{placement:?}"
         );
     }
+}
+
+/// The error of building a drawing of `text` within `limits`.
+fn build_text(text: &str, size: f32, limits: &draw::Limits) -> Result<(), PixelsError> {
+    let mut drawing = Drawing::new(WIDTH as f32, HEIGHT as f32);
+    drawing.steps = vec![Step::Text(TextBox {
+        width: Some(100.0),
+        ..TextBox::new(
+            text,
+            0.0,
+            0.0,
+            FontSpec::new("Noto Sans", size),
+            Color::BLACK,
+        )
+    })];
+    let mut scene = Scene::new();
+    draw::build(&drawing, &mut scene, &Resources::fonts(fonts()), limits)
+        .map_err(|error| build_error(&error))
+}
+
+#[test]
+fn text_that_takes_too_much_work_is_a_limit_error() {
+    let limits = draw::Limits {
+        text_work: 10,
+        ..draw::Limits::default()
+    };
+    let text = "more words than ten steps can lay out";
+    let error = build_text(text, 20.0, &limits).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::LimitExceeded);
+    assert!(
+        matches!(
+            error,
+            PixelsError::LimitExceeded {
+                limit: Limit::TextWork,
+                requested: 11,
+                allowed: 10,
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("text_work"), "{error}");
+    build_text(text, 20.0, &draw::Limits::default()).unwrap();
+}
+
+#[test]
+fn any_other_mistake_in_a_drawing_names_its_field() {
+    let error = build_text("text", f32::NAN, &draw::Limits::default()).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidArgument);
+    assert!(error.to_string().contains("steps[0]"), "{error}");
 }
 
 #[test]

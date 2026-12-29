@@ -6,6 +6,19 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `draw::build_error` turns an error of `otf-2d-engine-draw` into a
+  `PixelsError`. A text box that takes too much work to lay out is
+  `LimitExceeded` with the new `Limit::TextWork`; any other problem is
+  `InvalidArgument`, naming the field. The crate is now a dependency of the
+  `draw` feature, as `draw::engine::draw`.
+
+### Changed
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.7
+  (`otf-2d-engine-*`) and `otf-fonts-*` 0.11, whose types are part of its
+  API; build scenes with the same versions. Scene bytes stay at version 8,
+  and drawn pixels are unchanged.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added
