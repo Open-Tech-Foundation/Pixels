@@ -46,8 +46,9 @@ Measured at level 1, in bytes against trying every row:
 | one row in 16 | +15% | +5% | +10% | 0% | 0% |
 | **first two, then one in 4** | +4% | +2% | +7% | 0% | 0% |
 
-One fixed filter is a millisecond or two faster still, but which one is
-right depends on the picture. Sampling is never far off.
+One fixed filter was faster still, but risked much larger files: which one is
+right depends on the picture. On the overlay, `Up` on every row made the file
+16% larger and `Sub` 147%, where sampling cost 7%.
 
 ## Consequences
 
