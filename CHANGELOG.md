@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
 ### Added
 - `Image::from_srgb_premultiplied`: an image from 8-bit RGBA or BGRA with
   alpha premultiplied in encoded sRGB, as Canvas 2D and an sRGB scene of
