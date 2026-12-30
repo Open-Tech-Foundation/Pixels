@@ -18,7 +18,7 @@
 //! form.
 //!
 //! From level 4, flat artwork is written unfiltered where that is smaller,
-//! judged from a sample of the rows. An image of few rows, and any at level 9,
+//! judged from a sample of the rows. One of few rows, and any image at level 9,
 //! is compressed both ways and the smaller kept.
 //!
 //! Asked for a palette (sharp's `palette`), the encoder instead quantizes to
@@ -152,7 +152,7 @@ impl Trials {
 const BAND: usize = 64;
 /// See [`BAND`].
 const BAND_EVERY: usize = 512;
-/// An image of no more rows than this is not sampled but compressed whole,
+/// A flat image of no more rows than this is not sampled but compressed whole,
 /// both ways: a sample of so few can be wrong, and all of them take little.
 const WHOLE_ROWS: usize = 256;
 
@@ -296,7 +296,10 @@ impl Lines {
     }
 
     /// Whether the sampled rows come out over 5% smaller unfiltered.
-    fn sample_is_smaller_unfiltered(&self, level: Level) -> Result<bool> {
+    fn sample_is_smaller_unfiltered(
+        &self,
+        mut deflate: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<bool> {
         let blank = vec![0; self.len - 1];
         let mut unfiltered = Vec::new();
         let mut filtered = Vec::new();
@@ -314,26 +317,33 @@ impl Lines {
             filtered.push(filter.to_byte());
             apply_filter(filter, row, previous, self.stride, &mut filtered);
         }
-        let size = |data: Vec<u8>| {
-            zlib_compress(&data, level)
-                .map(|out| out.len())
-                .map_err(crate::compress_error)
-        };
-        Ok(size(unfiltered)? * 20 < size(filtered)? * 19)
+        let unfiltered = deflate(&unfiltered)?.len();
+        let filtered = deflate(&filtered)?.len();
+        Ok(unfiltered * 20 < filtered * 19)
     }
 
     /// The rows filtered as `level` has them, or not at all, compressed.
-    fn compress(mut self, level: Level) -> Result<Vec<u8>> {
-        let deflate = |data: &[u8]| zlib_compress(data, level).map_err(crate::compress_error);
+    fn compress(self, level: Level) -> Result<Vec<u8>> {
+        self.compress_by(level, |data| {
+            zlib_compress(data, level).map_err(crate::compress_error)
+        })
+    }
+
+    /// [`Lines::compress`] with `deflate` to compress at `level`.
+    fn compress_by(
+        mut self,
+        level: Level,
+        mut deflate: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         let choice = match Choice::at(level) {
-            Choice::Sample if self.rows() <= WHOLE_ROWS => Choice::Whole,
             Choice::Sample if !self.is_flat() => Choice::Filtered,
+            Choice::Sample if self.rows() <= WHOLE_ROWS => Choice::Whole,
             choice => choice,
         };
         let unfiltered = match choice {
             Choice::Filtered => None,
             Choice::Sample => {
-                if self.sample_is_smaller_unfiltered(level)? {
+                if self.sample_is_smaller_unfiltered(&mut deflate)? {
                     return deflate(&self.data);
                 }
                 None
@@ -1093,7 +1103,11 @@ mod tests {
         for level in 4..=9 {
             let level = Level::new(level).unwrap();
             assert!(
-                lines(&picture).sample_is_smaller_unfiltered(level).unwrap(),
+                lines(&picture)
+                    .sample_is_smaller_unfiltered(|data| {
+                        zlib_compress(data, level).map_err(crate::compress_error)
+                    })
+                    .unwrap(),
                 "a sample is misled at level {}",
                 level.get()
             );
@@ -1133,6 +1147,52 @@ mod tests {
             })
             .collect();
         assert!(!lines(&noise).is_flat());
+    }
+
+    #[test]
+    fn a_small_noisy_image_is_compressed_once_and_filtered() {
+        let mut state = 1_u32;
+        let noise: Vec<u8> = (0..720 * 256)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        // What is compressed, in order: how many rows, and if any is filtered.
+        let passes = |picture: &[u8], level| {
+            let lines = Lines {
+                data: (picture.chunks(720))
+                    .flat_map(|row| [&[0], row].concat())
+                    .collect(),
+                len: 721,
+                stride: 3,
+            };
+            let mut passes = Vec::new();
+            let level = Level::new(level).unwrap();
+            let deflate = |data: &[u8]| {
+                let filtered = data.chunks(721).any(|line| line[0] != 0);
+                passes.push((data.len() / 721, filtered));
+                zlib_compress(data, level).map_err(crate::compress_error)
+            };
+            lines.compress_by(level, deflate).unwrap();
+            passes
+        };
+        for rows in [64, 256] {
+            for level in 1..=8 {
+                assert_eq!(passes(&noise[..720 * rows], level), [(rows, true)]);
+            }
+            assert_eq!(
+                passes(&noise[..720 * rows], 9),
+                [(rows, false), (rows, true)]
+            );
+        }
+        // Flat ones are compressed both ways, or sampled if taller.
+        for level in 4..=8 {
+            let both = [(256, false), (256, true)];
+            assert_eq!(passes(&slope(240, 256), level), both);
+            let sampled = [(64, false), (64, true), (257, true)];
+            assert_eq!(passes(&slope(240, 257), level), sampled);
+        }
     }
 
     #[test]

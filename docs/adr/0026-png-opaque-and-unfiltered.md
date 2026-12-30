@@ -24,11 +24,12 @@ much worse, seven times the size on a translucent overlay.
 3. **From level 4, each image is written with ADR-0023's filters or with
    none:**
    - Level 9 compresses every image whole, both ways, and keeps the smaller.
-     Levels 4-8 do so with an image of 256 rows or fewer. So neither is ever
-     larger than with filters.
-   - Otherwise, if under half the pixels are the same as the one to the left
-     or above, it is filtered. That is photographs and noise, where filters
-     always won.
+   - At levels 4-8, if under half the pixels are the same as the one to the
+     left or above, it is filtered, and compressed once. That is photographs
+     and noise, where filters nearly always win, thumbnails among them.
+   - Otherwise an image of 256 rows or fewer is compressed whole, both ways,
+     and the smaller kept. So one of so few rows is never larger than with
+     filters, nor is any at level 9.
    - Otherwise a sample is compressed both ways, **at the output's level**:
      64 rows of every 512, from the middle of each 512, or of the image if
      that is shorter. No filter is used if that makes the sample over 5%
@@ -104,8 +105,9 @@ choice is about.
   `2182d5b`.
 - Times are to be added from a full `tsr bench:png` on an idle machine. What
   is known without: a picture that is sampled pays for up to a quarter of its
-  rows twice, and less the taller it is; one of 256 rows or fewer, and
-  any at level 9, is compressed twice.
+  rows twice, and less the taller it is; a flat one of 256 rows or
+  fewer, and any at level 9, is compressed twice. Photographs are compressed
+  once.
 - Above 256 rows, a sample can still choose wrongly. At level 7 it did for one
   known picture: `shadow-card` is 5.8% larger than with filters, though
   smaller than before, as it has no alpha now. Of the 136 others none was

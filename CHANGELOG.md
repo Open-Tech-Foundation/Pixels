@@ -13,8 +13,9 @@ versioning: [SemVer](https://semver.org/).
   pixels are the same (ADR-0026).
 - PNG: from level 4, the encoder chooses for each image between filtering its
   rows as before and not at all, which suits text, icons and other flat
-  artwork. It judges by a sample of 64 rows in every 512. An image of 256 rows
-  or fewer, and any at level 9, it compresses both ways and keeps the smaller.
+  artwork. It judges by a sample of 64 rows in every 512; a flat image of 256
+  rows or fewer, and any at level 9, it compresses both ways and keeps the
+  smaller. Photographs keep their filters and are compressed once.
   With the change above, TreeFrame's 21 golden images are 15% smaller in total
   at the default level, and none is larger (ADR-0026).
 - `PngEncoder` writes nothing to the sink until `finish`, as the header
