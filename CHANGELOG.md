@@ -34,6 +34,12 @@ versioning: [SemVer](https://semver.org/).
 - `ToSrgb::for_cmyk`, `CmykConversion` and `ColourSpace::Cmyk`.
 
 ### Changed
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.8
+  (`otf-2d-engine-*`) and `otf-fonts-*` 0.12, whose types are part of its
+  API; build scenes with the same versions. Scene bytes are version 10, and
+  older ones are refused: encode the scene again. A box shadow with no blur
+  now has hard edges on whole pixels. Scenes may use conic gradients and
+  shadows with elliptical corners.
 - **Breaking**: `ChannelLayout` has a new variant, `Cmyk`, so an exhaustive
   `match` on it needs an arm for it. `ColorModel` has one too. So does the
   TIFF codec's `Photometric`, `Separated`.

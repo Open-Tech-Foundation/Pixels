@@ -41,11 +41,11 @@ otf-pixels-codec-raw = { version = "0.10.0", path = "crates/otf-pixels-codec-raw
 # The optional `draw` feature (2D-Engine Doc 05 §5). The scene types are part
 # of its public API, so these move together, with
 # `otf-fonts-bundled` in crates/otf-pixels.
-otf-2d-engine-color = "0.7"
-otf-2d-engine-cpu = "0.7"
-otf-2d-engine-draw = "0.7"
-otf-2d-engine-geom = "0.7"
-otf-2d-engine-scene = "0.7"
+otf-2d-engine-color = "0.8"
+otf-2d-engine-cpu = "0.8"
+otf-2d-engine-draw = "0.8"
+otf-2d-engine-geom = "0.8"
+otf-2d-engine-scene = "0.8"
 
 [workspace.lints.rust]
 missing_docs = "deny"
