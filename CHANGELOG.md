@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
 ### Changed
 - PNG: an image with alpha whose every pixel is opaque is written without the
   alpha channel, as WebP and AVIF already were. The file then decodes as
