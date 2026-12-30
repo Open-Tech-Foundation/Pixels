@@ -87,8 +87,9 @@ Ordered by expected value, each gated on its own ADR before work starts:
 3. **ICC color management** — profiles are preserved and matrix/TRC ones
    (ADR-0015) and table-based ones (ADR-0024) converted to sRGB, as are
    CICP-tagged AVIF, PNG and JPEG XL images; HDR
-   (PQ/HLG) tone mapping, other rendering intents, non-sRGB targets and
-   float wide-gamut input remain.
+   (PQ/HLG) tone mapping, other rendering intents, black point
+   compensation (without it a CMYK file's black is dark grey, ADR-0024),
+   non-sRGB targets and float wide-gamut input remain.
 4. ~~**Progressive JPEG encode; WebP from scratch**~~ — both done: WebP
    (ADR-0014) and progressive JPEG output, with per-scan optimized tables.
 5. ~~**Animation pipelines**~~ — done: GIF, WebP and JPEG XL, decode and

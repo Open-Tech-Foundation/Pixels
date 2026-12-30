@@ -211,8 +211,9 @@ pub struct OpenOptions {
     /// CMYK files (JPEG, TIFF) are converted on or off, as no op works on
     /// inks: through their profile, or without one by a formula that assumes
     /// what the inks look like. [`SourceMetadata::cmyk_conversion`] says
-    /// which. A CMYK profile that is damaged, or whose table is too large,
-    /// fails the open: there would be no telling that the colours are wrong.
+    /// which. A damaged CMYK profile counts as none for that, stays with the
+    /// image, and is reported in [`SourceMetadata::cmyk_profile_error`]; one
+    /// whose table is too large fails the open.
     pub to_srgb: bool,
     /// Process every frame of an animated GIF, WebP or JPEG XL rather than
     /// the first (sharp's `animated`, ADR-0020).
@@ -808,7 +809,8 @@ impl Image {
         } else {
             colour_space_of(icc.as_deref(), encoding.as_ref())
         };
-        source.cmyk_conversion = cmyk.as_ref().map(|&(_, how)| how);
+        source.cmyk_conversion = cmyk.as_ref().map(|&(_, how, _)| how);
+        source.cmyk_profile_error = cmyk.as_ref().and_then(|(_, _, why)| why.clone());
         let mut image = Self::from_decoder(decoder, format).with_icc_profile(icc);
         image.encoding = encoding;
         if count > 1 {
@@ -837,8 +839,12 @@ impl Image {
         image.exif = exif.map(Arc::from);
         image.xmp = xmp;
         image.source = Some(Arc::new(source));
-        if let Some((op, _)) = cmyk {
-            image = image.apply(Arc::new(op)).with_icc_profile(None);
+        if let Some((op, _, why)) = cmyk {
+            image = image.apply(Arc::new(op));
+            // As for RGB, a profile that could not be used stays.
+            if why.is_none() {
+                image = image.with_icc_profile(None);
+            }
         } else if options.to_srgb {
             image = image.to_srgb();
         }
@@ -1690,8 +1696,8 @@ impl Image {
     /// still carries it.
     ///
     /// CMYK pixels, which only a raw image or a decoder of your own can
-    /// still have here, always convert, and a CMYK profile that cannot be
-    /// used is an error, as in [`ToSrgb::for_cmyk`].
+    /// still have here, always convert, as in [`ToSrgb::for_cmyk`]: by formula
+    /// if there is no profile, or a damaged one, which is kept.
     ///
     /// [`ToSrgb::for_cmyk`]: otf_pixels_ops::ToSrgb::for_cmyk
     #[must_use]
@@ -1701,7 +1707,8 @@ impl Image {
             .is_ok_and(|d| d.pixel.layout() == ChannelLayout::Cmyk)
         {
             return match ToSrgb::for_cmyk(self.icc.as_deref()) {
-                Ok((op, _)) => self.apply(Arc::new(op)).with_icc_profile(None),
+                Ok((op, _, None)) => self.apply(Arc::new(op)).with_icc_profile(None),
+                Ok((op, _, Some(_))) => self.apply(Arc::new(op)),
                 Err(error) => Self::failed(error),
             };
         }

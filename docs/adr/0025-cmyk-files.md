@@ -1,6 +1,6 @@
 # ADR-0025: CMYK files become sRGB on opening, and say how
 
-Status: Accepted · 2026-12-30 · Builds on 0024
+Status: Accepted · 2026-12-30, damaged profiles revised the same day · Builds on 0024
 
 ## Context
 JPEG and TIFF files made for print hold ink amounts, not light. They were
@@ -19,7 +19,7 @@ What others do, from their source (read 2026-12-30):
 ## Decision
 **On opening, always.** `Image::open` gives `Rgb8` or `Rgb16` for a CMYK
 file, with `OpenOptions::to_srgb` on or off, since no op works on inks. The
-result carries no profile. `SourceMetadata` keeps the file's, with
+result carries no profile, a damaged one aside. `SourceMetadata` keeps the file's, with
 `colour_space` `Cmyk`.
 
 **Stored values.** A four-component JPEG is inverted, 255 being no ink, with
@@ -42,11 +42,16 @@ its profile with `Image::with_icc_profile`, and call `Image::to_srgb`.
 **With a profile of another colour space** (sRGB left on a CMYK file): as
 without one, as Chrome does.
 
-**With a CMYK profile that cannot be used**, opening fails: `Malformed` if it
-is damaged, `Unsupported` without a perceptual table, `LimitExceeded` if the
-table is too large. An RGB image opens in the same case, as its pixels are
-nearly right without the profile. Ink amounts are not, and falling back to
-the formula would show wrong colours with nothing to say so.
+**With a CMYK profile that is damaged**, or has no perceptual table: by the
+formula too, so the file still opens. `cmyk_conversion` is `Formula`, and
+`SourceMetadata::cmyk_profile_error` says why the profile was not used. The
+profile stays with the image, as an RGB image keeps one it could not convert,
+and so goes into an output that has a place for it. This was first an error,
+on the ground that a fallback shows wrong colours silently; with the field it
+is not silent, and an image is of more use than none.
+
+**With one whose table is over ADR-0024's limit**, opening fails with
+`LimitExceeded`. A limit that was hit is always reported as one.
 
 ## Consequences
 - `read_jpeg_header`'s `inverted()` still goes by the marker alone, as it

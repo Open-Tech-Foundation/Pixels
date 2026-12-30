@@ -15,7 +15,7 @@ use std::io::Cursor;
 
 use otf_pixels::{
     CmykConversion, ColourSpace, Decoder, EncodeOptions, ErrorCode, Format, Image, ImageDescriptor,
-    JpegDecoder, Limit, Limits, OpenOptions, PixelFormat, PixelsError,
+    JpegDecoder, Limit, Limits, OpenOptions, PixelFormat, PixelsError, Unconvertible,
 };
 
 /// With a profile, and which; then without.
@@ -87,6 +87,7 @@ fn files_with_a_profile_convert_as_lcms2_does() {
         assert_eq!(source.pixel, PixelFormat::Cmyk8);
         assert_eq!(source.colour_space, ColourSpace::Cmyk);
         assert_eq!(source.cmyk_conversion, Some(CmykConversion::Profile));
+        assert_eq!(source.cmyk_profile_error, None);
         assert_eq!(&source.icc.as_ref().unwrap()[16..20], b"CMYK", "{name}");
         let descriptor = ImageDescriptor::new(96, 96, PixelFormat::Cmyk8).unwrap();
         let profile = source.icc.as_deref().map(<[u8]>::to_vec);
@@ -121,6 +122,7 @@ fn files_without_a_profile_say_their_colours_are_assumed() {
         assert_eq!(source.icc, None);
         assert_eq!(source.colour_space, ColourSpace::Cmyk);
         assert_eq!(source.cmyk_conversion, Some(CmykConversion::Formula));
+        assert_eq!(source.cmyk_profile_error, None);
         let image = if name == "sixteen.tif" {
             assert_eq!(image.metadata().unwrap().pixel, PixelFormat::Rgb16);
             image.to_pixel_format(PixelFormat::Rgb8)
@@ -165,7 +167,7 @@ fn with_table(name: &str, edit: impl Fn(&mut [u8])) -> Vec<u8> {
 }
 
 #[test]
-fn a_damaged_cmyk_profile_is_an_error() {
+fn a_damaged_cmyk_profile_falls_back_to_the_formula_and_says_so() {
     for name in ["adobe.jpg", "ycck_progressive.jpg", "lzw.tif"] {
         let damages: [fn(&mut [u8]); 3] = [
             |table| table[..4].copy_from_slice(b"oops"),
@@ -174,8 +176,25 @@ fn a_damaged_cmyk_profile_is_an_error() {
             |table| table[8] = 3,
         ];
         for damage in damages {
-            let error = open(with_table(name, damage)).err().unwrap();
-            assert_eq!(error.code(), ErrorCode::Malformed, "{name}: {error}");
+            let image = open(with_table(name, damage)).unwrap();
+            let source = image.source_metadata().unwrap();
+            assert_eq!(source.cmyk_conversion, Some(CmykConversion::Formula));
+            assert!(
+                matches!(source.cmyk_profile_error, Some(Unconvertible::Malformed(_))),
+                "{name}"
+            );
+            // The profile stays, in the metadata and with the image.
+            assert_eq!(&source.icc.as_deref().unwrap()[16..20], b"CMYK");
+            assert_eq!(image.icc_profile(), source.icc.as_deref());
+            // The colours are those of the file with no profile at all.
+            let inks = if name == "lzw.tif" {
+                fixture("../icc_lut/cmyk.raw")
+            } else {
+                fixture(&format!("{name}.cmyk.raw"))
+            };
+            let descriptor = ImageDescriptor::new(96, 96, PixelFormat::Cmyk8).unwrap();
+            let bare = raw(Image::from_raw(descriptor, inks).unwrap().to_srgb());
+            assert_near(name, &raw(image), &bare, 2);
         }
     }
 }
@@ -270,6 +289,7 @@ fn raw_cmyk_pixels_convert_when_asked() {
     assert_eq!(image().colour_space(), ColourSpace::Cmyk);
     assert_eq!(raw(image().to_srgb()), [0, 255, 255]);
     let damaged = image().with_icc_profile(Some(b"not a profile".to_vec()));
-    let error = damaged.to_srgb().descriptor().unwrap_err();
-    assert_eq!(error.code(), ErrorCode::Malformed);
+    let damaged = damaged.to_srgb();
+    assert_eq!(damaged.icc_profile(), Some(&b"not a profile"[..]));
+    assert_eq!(raw(damaged), [0, 255, 255]);
 }
