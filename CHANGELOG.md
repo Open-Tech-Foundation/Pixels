@@ -24,9 +24,10 @@ versioning: [SemVer](https://semver.org/).
 - CMYK and YCCK JPEGs, baseline and progressive, and 8- and 16-bit CMYK TIFFs
   open, as sRGB (ADR-0025). They are converted through their CMYK profile.
   Without one the colours are assumed, by the formula Chrome uses, and
-  `SourceMetadata::cmyk_conversion` says which it was. A damaged CMYK
-  profile is kept, the formula used, and the reason given in
-  `SourceMetadata::cmyk_profile_error`; an oversized one is `LimitExceeded`.
+  `SourceMetadata::cmyk_conversion` says which it was. With a CMYK
+  profile that is damaged or too large the formula is used as well, and
+  `SourceMetadata::cmyk_profile_error` says why. `SourceMetadata::icc` keeps
+  the file's profile; the converted image and its outputs do not carry it.
 - `ToSrgb::for_cmyk`, `CmykConversion` and `ColourSpace::Cmyk`.
 
 ### Changed

@@ -587,22 +587,18 @@ impl ToSrgb {
     /// goes about it, and why the profile could not be used, if so.
     ///
     /// CMYK means nothing without a conversion, so unlike
-    /// [`ToSrgb::from_profile`] this gives one without a usable profile too,
-    /// by formula ([`CmykConversion::Formula`]): where there is none, where
-    /// it is of another kind of colour (an sRGB one left on a CMYK file), as
-    /// Chrome does, and where it is a CMYK profile that is damaged or has no
-    /// perceptual table. Only the last comes with a reason.
-    ///
-    /// # Errors
-    ///
-    /// A table with too many values is [`PixelsError::LimitExceeded`]: a
-    /// limit that was hit is always said, never worked around.
-    pub fn for_cmyk(
-        profile: Option<&[u8]>,
-    ) -> Result<(Self, CmykConversion, Option<Unconvertible>)> {
+    /// [`ToSrgb::from_profile`] this always gives one, by formula
+    /// ([`CmykConversion::Formula`]) without a usable profile: where there is
+    /// none, where it is of another kind of colour (an sRGB one left on a
+    /// CMYK file), as Chrome does, and where it is a CMYK profile that is
+    /// damaged, has no perceptual table, or has one over the limit
+    /// ([`Unconvertible::ClutTooLarge`]). Only the last three come with a
+    /// reason.
+    #[must_use]
+    pub fn for_cmyk(profile: Option<&[u8]>) -> (Self, CmykConversion, Option<Unconvertible>) {
         let formula = |why| {
             let op = Self::from_shared(Vec::new(), IDENTITY, Table::Inks);
-            Ok((op, CmykConversion::Formula, why))
+            (op, CmykConversion::Formula, why)
         };
         let Some(profile) = profile else {
             return formula(None);
@@ -612,8 +608,7 @@ impl ToSrgb {
             return formula(None);
         }
         match Self::from_profile(profile) {
-            Conversion::Convert(op) => Ok((op, CmykConversion::Profile, None)),
-            Conversion::Keep(why @ Unconvertible::ClutTooLarge { .. }) => Err(why.into()),
+            Conversion::Convert(op) => (op, CmykConversion::Profile, None),
             Conversion::Keep(why) => formula(Some(why)),
             Conversion::AlreadySrgb => formula(None),
         }
@@ -1191,7 +1186,7 @@ mod tests {
     fn cmyk_without_its_own_profile_is_by_formula() {
         use otf_pixels_core::TileBuf;
         let by_formula = |profile: Option<&[u8]>| {
-            let (op, how, why) = ToSrgb::for_cmyk(profile).unwrap();
+            let (op, how, why) = ToSrgb::for_cmyk(profile);
             assert_eq!((how, why), (CmykConversion::Formula, None));
             op
         };
@@ -1228,7 +1223,7 @@ mod tests {
     #[test]
     fn a_cmyk_profile_that_does_not_convert_gives_the_formula_and_why() {
         let why = |profile: &[u8]| {
-            let (op, how, why) = ToSrgb::for_cmyk(Some(profile)).unwrap();
+            let (op, how, why) = ToSrgb::for_cmyk(Some(profile));
             assert!(op.is_cmyk());
             assert_eq!(how, CmykConversion::Formula);
             why.unwrap()

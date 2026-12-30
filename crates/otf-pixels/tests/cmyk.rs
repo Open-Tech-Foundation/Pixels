@@ -15,7 +15,7 @@ use std::io::Cursor;
 
 use otf_pixels::{
     CmykConversion, ColourSpace, Decoder, EncodeOptions, ErrorCode, Format, Image, ImageDescriptor,
-    JpegDecoder, Limit, Limits, OpenOptions, PixelFormat, PixelsError, Unconvertible,
+    JpegDecoder, Limits, OpenOptions, PixelFormat, Unconvertible,
 };
 
 /// With a profile, and which; then without.
@@ -183,39 +183,98 @@ fn a_damaged_cmyk_profile_falls_back_to_the_formula_and_says_so() {
                 matches!(source.cmyk_profile_error, Some(Unconvertible::Malformed(_))),
                 "{name}"
             );
-            // The profile stays, in the metadata and with the image.
+            // The profile stays in the metadata, and not with the image.
             assert_eq!(&source.icc.as_deref().unwrap()[16..20], b"CMYK");
-            assert_eq!(image.icc_profile(), source.icc.as_deref());
-            // The colours are those of the file with no profile at all.
-            let inks = if name == "lzw.tif" {
-                fixture("../icc_lut/cmyk.raw")
-            } else {
-                fixture(&format!("{name}.cmyk.raw"))
-            };
-            let descriptor = ImageDescriptor::new(96, 96, PixelFormat::Cmyk8).unwrap();
-            let bare = raw(Image::from_raw(descriptor, inks).unwrap().to_srgb());
-            assert_near(name, &raw(image), &bare, 2);
+            assert_eq!(image.icc_profile(), None);
+            assert_eq!(raw(image), by_formula(name));
         }
     }
 }
 
+/// The colours of `name`'s inks, as our decoder gives them, by formula.
+fn by_formula(name: &str) -> Vec<u8> {
+    let inks = if name == "lzw.tif" {
+        fixture("../icc_lut/cmyk.raw")
+    } else {
+        let file = fixture(name);
+        let mut decoder = JpegDecoder::new(&file[..], Limits::default()).unwrap();
+        let descriptor = decoder.descriptor();
+        let mut inks = vec![0; descriptor.byte_len().unwrap()];
+        for row in inks.chunks_exact_mut(descriptor.row_bytes()) {
+            decoder.read_row(row).unwrap();
+        }
+        inks
+    };
+    let light =
+        |ink: u8, black: u8| ((u32::from(255 - ink) * u32::from(255 - black) + 127) / 255) as u8;
+    inks.chunks_exact(4)
+        .flat_map(|p| [light(p[0], p[3]), light(p[1], p[3]), light(p[2], p[3])])
+        .collect()
+}
+
 #[test]
-fn an_oversized_table_in_a_cmyk_profile_is_a_limit_error() {
+fn an_oversized_table_in_a_cmyk_profile_falls_back_to_the_formula_and_says_so() {
     for name in ["adobe.jpg", "ycck_progressive.jpg", "lzw.tif"] {
-        let error = open(with_table(name, |table| table[10] = 255))
-            .err()
-            .unwrap();
-        assert!(
-            matches!(
-                error,
-                PixelsError::LimitExceeded {
-                    limit: Limit::IccClut,
-                    requested: 12_684_751_875,
-                    ..
-                }
-            ),
-            "{name}: {error}"
+        let image = open(with_table(name, |table| table[10] = 255)).unwrap();
+        let source = image.source_metadata().unwrap();
+        assert_eq!(source.cmyk_conversion, Some(CmykConversion::Formula));
+        assert_eq!(
+            source.cmyk_profile_error,
+            Some(Unconvertible::ClutTooLarge {
+                requested: 12_684_751_875,
+                allowed: 4_194_304,
+            }),
+            "{name}"
         );
+        assert_eq!(&source.icc.as_deref().unwrap()[16..20], b"CMYK");
+        assert_eq!(image.icc_profile(), None);
+        assert_eq!(raw(image), by_formula(name));
+    }
+}
+
+#[test]
+fn no_output_carries_the_cmyk_profile() {
+    let options = || EncodeOptions::default().with_keep_metadata(true);
+    let damaged = |table: &mut [u8]| table[..4].copy_from_slice(b"oops");
+    let oversized = |table: &mut [u8]| table[10] = 255;
+    for name in ["adobe.jpg", "ycck.jpg", "lzw.tif"] {
+        let mut files = vec![fixture(name)];
+        if name != "ycck.jpg" {
+            files.push(with_table(name, damaged));
+            files.push(with_table(name, oversized));
+        }
+        for file in files {
+            for as_stored in [false, true] {
+                let open = || {
+                    let options = OpenOptions::default().with_to_srgb(!as_stored);
+                    Image::from_stream_with(Cursor::new(file.clone()), options).unwrap()
+                };
+                assert!(open().source_metadata().unwrap().icc.is_some());
+                for format in [
+                    Format::Png,
+                    Format::Jpeg,
+                    Format::Tiff,
+                    #[cfg(feature = "webp")]
+                    Format::WebP,
+                    #[cfg(feature = "avif")]
+                    Format::Avif,
+                    #[cfg(feature = "jxl")]
+                    Format::Jxl,
+                    #[cfg(feature = "gif")]
+                    Format::Gif,
+                ] {
+                    let image = open().resize(16, 16);
+                    let out = image.output(format, options()).bytes().unwrap();
+                    // Not by our own reader alone: a profile stored plainly
+                    // would show its signature.
+                    assert!(!out.windows(4).any(|w| w == b"acsp"), "{name} {format}");
+                    let again = Image::from_stream(Cursor::new(out)).unwrap();
+                    let source = again.source_metadata().unwrap();
+                    assert_eq!(source.icc, None, "{name} as {format}");
+                    assert_ne!(source.colour_space, ColourSpace::Cmyk);
+                }
+            }
+        }
     }
 }
 
@@ -290,6 +349,6 @@ fn raw_cmyk_pixels_convert_when_asked() {
     assert_eq!(raw(image().to_srgb()), [0, 255, 255]);
     let damaged = image().with_icc_profile(Some(b"not a profile".to_vec()));
     let damaged = damaged.to_srgb();
-    assert_eq!(damaged.icc_profile(), Some(&b"not a profile"[..]));
+    assert_eq!(damaged.icc_profile(), None);
     assert_eq!(raw(damaged), [0, 255, 255]);
 }

@@ -42,11 +42,10 @@ implementation detail and may change without notice.
   8 and 16 bits) open as sRGB whatever `OpenOptions::to_srgb` says, through
   their profile. Without a CMYK profile the colours are assumed, by
   `R = (1 − C)(1 − K)` as in Chrome, and `SourceMetadata::cmyk_conversion`
-  says so. A damaged CMYK profile is kept and the formula used,
-  `SourceMetadata::cmyk_profile_error` saying why; one whose table is too
-  large fails the open. JPEG
-  ink is taken as inverted with an Adobe marker or without (ADR-0025). CMYK
-  is not written.
+  says so. A CMYK profile that is damaged or too large counts as none, and
+  `SourceMetadata::cmyk_profile_error` says why. `SourceMetadata::icc` keeps
+  the profile, used or not; no output carries it. JPEG ink is taken as
+  inverted with an Adobe marker or without (ADR-0025). CMYK is not written.
 - Image diff: `Image::diff(other, options)` is pixelmatch 8's comparison
   (same counts and diff image), on RGBA8 sRGB, for visual regression tests.
 - Renderer pixels: `Image::to_linear_premultiplied` and
