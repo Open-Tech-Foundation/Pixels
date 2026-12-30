@@ -56,7 +56,8 @@ use than none.
 
 ## Consequences
 - `read_jpeg_header`'s `inverted()` goes by the marker alone, as PDF readers
-  do.
+  do. `ink_inversion()` says what the decoder does, `Marked` or `Assumed`, so
+  that a PDF embedding the file can invert where Pixels does.
 - Writing CMYK is not offered, nor TIFF with spot colours, alpha beside CMYK,
   or inks other than CMYK (`InkSet` 2).
 - Our ink amounts are within 1 of libjpeg-turbo's for CMYK and 2 for YCCK, as

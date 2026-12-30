@@ -15,7 +15,7 @@ use std::io::Cursor;
 
 use otf_pixels::{
     CmykConversion, ColourSpace, Decoder, EncodeOptions, ErrorCode, Format, Image, ImageDescriptor,
-    JpegDecoder, Limits, OpenOptions, PixelFormat, Unconvertible,
+    InkInversion, JpegDecoder, Limits, OpenOptions, PixelFormat, Unconvertible, read_jpeg_header,
 };
 
 /// With a profile, and which; then without.
@@ -276,6 +276,26 @@ fn no_output_carries_the_cmyk_profile() {
             }
         }
     }
+}
+
+#[test]
+fn a_header_says_whether_inversion_is_marked_or_assumed() {
+    for (name, inversion, inverted) in [
+        ("adobe.jpg", InkInversion::Marked, true),
+        ("ycck_progressive.jpg", InkInversion::Marked, true),
+        ("no_profile.jpg", InkInversion::Marked, true),
+        ("no_marker.jpg", InkInversion::Assumed, false),
+    ] {
+        let header = read_jpeg_header(&fixture(name)).unwrap();
+        assert_eq!(header.ink_inversion(), Some(inversion), "{name}");
+        assert_eq!(header.inverted(), inverted, "{name}");
+    }
+    // The same data with and without the marker: a PDF that inverts by
+    // `ink_inversion` shows both as Pixels does.
+    assert_eq!(
+        raw(open(fixture("no_marker.jpg")).unwrap()),
+        raw(open(fixture("no_profile.jpg")).unwrap())
+    );
 }
 
 #[test]

@@ -44,5 +44,5 @@ mod tables;
 pub use decoder::{JpegCodec, JpegDecoder, probe};
 pub use encoder::{JpegEncoder, Subsampling};
 pub use format::{AdobeTransform, Component, Frame, SIGNATURE, Scan, ScanComponent};
-pub use header::{JpegColour, JpegHeader, read_header};
+pub use header::{InkInversion, JpegColour, JpegHeader, read_header};
 pub use idct::Scale;

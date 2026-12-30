@@ -28,6 +28,9 @@ versioning: [SemVer](https://semver.org/).
   profile that is damaged or too large the formula is used as well, and
   `SourceMetadata::cmyk_profile_error` says why. `SourceMetadata::icc` keeps
   the file's profile; the converted image and its outputs do not carry it.
+- `JpegHeader::ink_inversion`: whether the decoder takes a four-component JPEG
+  as inverted because an Adobe marker says so or by assumption, for a PDF
+  that embeds the file and is to match.
 - `ToSrgb::for_cmyk`, `CmykConversion` and `ColourSpace::Cmyk`.
 
 ### Changed

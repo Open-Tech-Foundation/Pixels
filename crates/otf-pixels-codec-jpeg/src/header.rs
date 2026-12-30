@@ -28,6 +28,18 @@ pub enum JpegColour {
     Ycck,
 }
 
+/// Why a four-component JPEG's samples are taken as inverted, 255 being no
+/// ink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InkInversion {
+    /// It carries an Adobe marker, whose writers store ink so.
+    Marked,
+    /// It does not, and is assumed to be stored so all the same, as libvips
+    /// and Chrome assume (ADR-0025).
+    Assumed,
+}
+
 /// A JPEG's header: its frame and the Adobe `APP14` marker, read up to the
 /// first scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,11 +70,27 @@ impl JpegHeader {
     /// frame to mean this, so a PDF embedding the data needs
     /// `/Decode [1 0 1 0 1 0 1 0]`.
     ///
-    /// This is about embedding. Decoding takes four components as inverted
-    /// without the marker too, as browsers and libvips do (ADR-0025).
+    /// This goes by the marker alone. Decoding takes four components as
+    /// inverted without it too: [`JpegHeader::ink_inversion`] says what the
+    /// decoder does, and a PDF that is to look like its output needs the
+    /// `/Decode` array wherever that is `Some`.
     #[must_use]
     pub const fn inverted(&self) -> bool {
         self.components == 4 && self.adobe_marker
+    }
+
+    /// Whether [`JpegDecoder`] takes the samples as inverted ink amounts, and
+    /// whether the file says so or it is assumed. `None` for anything but
+    /// four components, which are not ink.
+    ///
+    /// [`JpegDecoder`]: crate::JpegDecoder
+    #[must_use]
+    pub const fn ink_inversion(&self) -> Option<InkInversion> {
+        match (self.components, self.adobe_marker) {
+            (4, true) => Some(InkInversion::Marked),
+            (4, false) => Some(InkInversion::Assumed),
+            _ => None,
+        }
     }
 }
 
@@ -200,6 +228,7 @@ mod tests {
         assert_eq!((header.width, header.height), (30, 20));
         assert_eq!(header.colour, JpegColour::YCbCr);
         assert!(!header.progressive && !header.inverted());
+        assert_eq!(header.ink_inversion(), None);
 
         let rgb = read_header(&stream(0xC0, b"RGB", None)).unwrap();
         assert_eq!(rgb.colour, JpegColour::Rgb);
@@ -219,10 +248,14 @@ mod tests {
         assert_eq!(ycck.colour, JpegColour::Ycck);
         assert!(ycck.inverted());
 
-        // CMYK without Adobe's marker is stored plain.
+        assert_eq!(ycck.ink_inversion(), Some(InkInversion::Marked));
+
+        // CMYK without Adobe's marker is not said to be inverted, but taken
+        // to be.
         let plain = read_header(&stream(0xC0, &[1, 2, 3, 4], None)).unwrap();
         assert_eq!(plain.colour, JpegColour::Cmyk);
         assert!(!plain.inverted());
+        assert_eq!(plain.ink_inversion(), Some(InkInversion::Assumed));
     }
 
     #[test]
