@@ -1,15 +1,22 @@
 //! Conversion from an embedded ICC profile to sRGB: [`ToSrgb`].
 //!
-//! Covers the profiles cameras, phones and editors actually embed for RGB
-//! and grey images — **matrix/TRC** display profiles (Display P3, Adobe RGB,
-//! ProPhoto, BT.2020, ...) and grey `kTRC` profiles. A pixel is linearised
-//! through the profile's tone curves, taken to the D50 profile connection
-//! space by its colorant matrix, out of it by sRGB's, clipped to the sRGB
-//! gamut and encoded with the sRGB curve: the relative-colorimetric
-//! matrix-shaper transform ICC.1 §F.3 defines, which is what lcms2 builds
-//! for the same pair of profiles. LUT-based (`A2B`-only) profiles, CMYK and
-//! Lab-PCS profiles are not converted; [`ToSrgb::from_profile`] says so and
-//! the caller keeps the profile with the pixels instead.
+//! Covers the profiles cameras, phones and editors embed for RGB and grey
+//! images — **matrix/TRC** display profiles (Display P3, Adobe RGB,
+//! ProPhoto, BT.2020, ...) and grey `kTRC` profiles — and **LUT-based**
+//! ones, which is what every CMYK profile is (ADR-0024).
+//!
+//! Through a matrix/TRC profile a pixel is linearised through the profile's
+//! tone curves, taken to the D50 profile connection space by its colorant
+//! matrix, out of it by sRGB's, clipped to the sRGB gamut and encoded with
+//! the sRGB curve: the relative-colorimetric matrix-shaper transform ICC.1
+//! §F.3 defines, which is what lcms2 builds for the same pair of profiles.
+//!
+//! An RGB or CMYK profile with an `A2B0` tag goes to the connection space,
+//! XYZ or Lab, through that perceptual table instead, and on from there in
+//! the same way. Without the tag an RGB profile's matrix and curves are
+//! used, as ICC.1 §8.10 orders it, and a CMYK profile has nothing else.
+//! Black point compensation is not applied, so the black of a printed page
+//! is the dark grey its ink is.
 //!
 //! Alpha is untouched.
 
@@ -18,9 +25,13 @@
     reason = "3x3 matrices and fixed-size lookup tables indexed within their bounds"
 )]
 
+mod lut;
+
+use lut::{Lut, Pcs};
 use otf_pixels_core::{
-    ADOBE_RGB_GAMMA, ChannelLayout, ColourEncoding, ColourSpace, ImageDescriptor, Op, PixelFormat,
-    PixelsError, Primaries, Region, Result, SampleKind, Tile, TileMut, Transfer,
+    ADOBE_RGB_GAMMA, ChannelLayout, ColorModel, ColourEncoding, ColourSpace, ImageDescriptor,
+    Limit, Op, PixelFormat, PixelsError, Primaries, Region, Result, SampleKind, Tile, TileMut,
+    Transfer,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -39,6 +50,50 @@ enum Curve {
 }
 
 impl Curve {
+    /// The `curv` or `para` element `tag` starts with, and its size in bytes.
+    fn parse(tag: &[u8]) -> std::result::Result<(Self, usize), Unconvertible> {
+        let malformed = Unconvertible::Malformed;
+        match tag.get(..4) {
+            Some(b"curv") => {
+                let n = be32(tag, 8).ok_or(malformed("truncated curv"))? as usize;
+                match n {
+                    0 => Ok((Self::Gamma(1.0), 12)),
+                    1 => {
+                        let gamma = be16(tag, 12).ok_or(malformed("truncated curv"))?;
+                        Ok((Self::Gamma(f64::from(gamma) / 256.0), 14))
+                    }
+                    _ => {
+                        let size = n.saturating_mul(2).saturating_add(12);
+                        let table = tag.get(12..size).ok_or(malformed("truncated curv table"))?;
+                        let table = table.as_chunks::<2>().0.iter();
+                        let table = table.map(|&v| f64::from(u16::from_be_bytes(v)) / 65535.0);
+                        Ok((Self::Table(table.collect()), size))
+                    }
+                }
+            }
+            Some(b"para") => {
+                let kind = be16(tag, 8).ok_or(malformed("truncated para"))?;
+                let count = match kind {
+                    0 => 1,
+                    1 => 3,
+                    2 => 4,
+                    3 => 5,
+                    4 => 7,
+                    _ => return Err(malformed("unknown parametric curve type")),
+                };
+                let mut params = [0.0; 7];
+                for (i, p) in params.iter_mut().enumerate().take(count) {
+                    *p = s15(tag, 12 + 4 * i).ok_or(malformed("truncated para"))?;
+                }
+                if kind != 0 && params[1] == 0.0 {
+                    return Err(malformed("parametric curve with a zero slope"));
+                }
+                Ok((Self::Parametric(kind, params), 12 + 4 * count))
+            }
+            _ => Err(malformed("a tone curve is neither curv nor para")),
+        }
+    }
+
     /// Device value `x` in 0..=1 to linear light, clamped to 0..=1.
     fn eval(&self, x: f64) -> f64 {
         let y = match self {
@@ -191,9 +246,35 @@ fn colorants(primaries: [[f64; 2]; 3], white: [f64; 2]) -> Matrix {
 pub enum Unconvertible {
     /// Not an ICC profile, or a damaged one.
     Malformed(&'static str),
-    /// A valid profile this converter does not handle (LUT-based, CMYK,
-    /// Lab PCS, ...), named for the caller.
+    /// A valid profile this converter does not handle (another colour
+    /// space, or without the tags to convert by), named for the caller.
     Unsupported(String),
+    /// The colour lookup table has more values (grid points to the power of
+    /// channels, times 3) than are interpolated through. Nothing was
+    /// allocated for it.
+    ClutTooLarge {
+        /// The values the profile declares.
+        requested: u64,
+        /// The most there may be, 4 194 304.
+        allowed: u64,
+    },
+}
+
+impl From<Unconvertible> for PixelsError {
+    /// For a caller that cannot go on without the conversion: a damaged
+    /// profile is `Malformed` input, one not handled `Unsupported`, and an
+    /// oversized table `LimitExceeded` with [`Limit::IccClut`].
+    fn from(why: Unconvertible) -> Self {
+        match why {
+            Unconvertible::Malformed(detail) => Self::malformed("icc", detail),
+            Unconvertible::Unsupported(detail) => {
+                Self::unsupported(format!("ICC profile: {detail}"))
+            }
+            Unconvertible::ClutTooLarge { requested, allowed } => {
+                Self::limit_exceeded(Limit::IccClut, requested, allowed)
+            }
+        }
+    }
 }
 
 /// What [`ToSrgb::from_profile`] makes of a profile.
@@ -208,14 +289,42 @@ pub enum Conversion {
     Keep(Unconvertible),
 }
 
-/// Converts pixels in an ICC profile's colour space to sRGB.
+/// How CMYK pixels became sRGB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CmykConversion {
+    /// Through the file's own CMYK profile: the colours its author meant.
+    Profile,
+    /// The file has no usable CMYK profile, so **its colours are assumed**: each ink
+    /// takes away its share of light, `R = (1 − C)(1 − K)` and so on, and the
+    /// result is taken as sRGB, as Chrome does. Real inks are duller than
+    /// that, so expect pure ones to come out brighter than in print.
+    Formula,
+}
+
+/// Converts pixels in an ICC profile's colour space to sRGB. CMYK pixels
+/// come out as RGB; any others keep their format.
 #[derive(Debug, Clone)]
 pub struct ToSrgb {
     shared: Arc<Shared>,
 }
 
+/// How colours that are not converted by curves and a matrix alone are.
+#[derive(Debug)]
+enum Table {
+    /// They are.
+    None,
+    /// To the connection space by a profile's lookup table; the matrix takes
+    /// XYZ from there to linear sRGB.
+    Lut(Lut),
+    /// CMYK to sRGB by formula, as each ink taking away its share of light.
+    Inks,
+}
+
 #[derive(Debug)]
 struct Shared {
+    /// What to go through instead of curves, which are then empty.
+    table: Table,
     /// One curve per colour channel: three for RGB, one for grey.
     curves: Vec<Curve>,
     /// Linear source RGB to linear sRGB; unused for grey.
@@ -288,47 +397,7 @@ impl<'a> Tags<'a> {
     }
 
     fn curve(&self, sig: &[u8; 4]) -> std::result::Result<Curve, Unconvertible> {
-        let malformed = Unconvertible::Malformed;
-        let tag = self.get(sig).ok_or_else(|| missing(sig))?;
-        match tag.get(..4) {
-            Some(b"curv") => {
-                let n = be32(tag, 8).ok_or(malformed("truncated curv"))? as usize;
-                match n {
-                    0 => Ok(Curve::Gamma(1.0)),
-                    1 => Ok(Curve::Gamma(
-                        f64::from(be16(tag, 12).ok_or(malformed("truncated curv"))?) / 256.0,
-                    )),
-                    _ => {
-                        let table: Option<Vec<f64>> = (0..n)
-                            .map(|i| be16(tag, 12 + 2 * i).map(|v| f64::from(v) / 65535.0))
-                            .collect();
-                        Ok(Curve::Table(
-                            table.ok_or(malformed("truncated curv table"))?,
-                        ))
-                    }
-                }
-            }
-            Some(b"para") => {
-                let kind = be16(tag, 8).ok_or(malformed("truncated para"))?;
-                let count = match kind {
-                    0 => 1,
-                    1 => 3,
-                    2 => 4,
-                    3 => 5,
-                    4 => 7,
-                    _ => return Err(malformed("unknown parametric curve type")),
-                };
-                let mut params = [0.0; 7];
-                for (i, p) in params.iter_mut().enumerate().take(count) {
-                    *p = s15(tag, 12 + 4 * i).ok_or(malformed("truncated para"))?;
-                }
-                if kind != 0 && params[1] == 0.0 {
-                    return Err(malformed("parametric curve with a zero slope"));
-                }
-                Ok(Curve::Parametric(kind, params))
-            }
-            _ => Err(malformed("a tone curve is neither curv nor para")),
-        }
+        Curve::parse(self.get(sig).ok_or_else(|| missing(sig))?).map(|(curve, _)| curve)
     }
 }
 
@@ -422,18 +491,45 @@ impl ToSrgb {
     fn build(profile: &[u8]) -> std::result::Result<Option<Self>, Unconvertible> {
         let tags = Tags::parse(profile)?;
         let space = profile.get(16..20).unwrap_or_default();
-        let pcs = profile.get(20..24).unwrap_or_default();
-        if pcs != b"XYZ " {
+        let pcs = match profile.get(20..24).unwrap_or_default() {
+            b"XYZ " => Pcs::Xyz,
+            b"Lab " => Pcs::Lab,
+            _ => {
+                return Err(Unconvertible::Unsupported(
+                    "it connects through neither XYZ nor Lab".into(),
+                ));
+            }
+        };
+        let to_srgb = mat_inv(&srgb_colorants())
+            .ok_or(Unconvertible::Malformed("sRGB colorants are singular"))?;
+        // ICC.1 §8.10: the table for the intent, else the matrix and curves.
+        let inputs = match space {
+            b"RGB " => Some(3),
+            b"CMYK" => Some(4),
+            _ => None,
+        };
+        if let (Some(inputs), Some(tag)) = (inputs, tags.get(b"A2B0")) {
+            let lut = Lut::parse(tag, inputs, pcs)?;
+            return Ok(Some(Self::from_shared(
+                Vec::new(),
+                to_srgb,
+                Table::Lut(lut),
+            )));
+        }
+        if space == b"CMYK" {
             return Err(Unconvertible::Unsupported(
-                "the profile connects through Lab, not XYZ".into(),
+                "a CMYK profile without an `A2B0` table".into(),
+            ));
+        }
+        if pcs != Pcs::Xyz {
+            return Err(Unconvertible::Unsupported(
+                "it connects through Lab, but has no `A2B0` table".into(),
             ));
         }
         let (curves, matrix) = match space {
             b"RGB " => {
                 let columns = [tags.xyz(b"rXYZ")?, tags.xyz(b"gXYZ")?, tags.xyz(b"bXYZ")?];
                 let source: Matrix = [0, 1, 2].map(|i| [0, 1, 2].map(|j| columns[j][i]));
-                let to_srgb = mat_inv(&srgb_colorants())
-                    .ok_or(Unconvertible::Malformed("sRGB colorants are singular"))?;
                 let matrix = mat_mul(&to_srgb, &source);
                 let curves = vec![
                     tags.curve(b"rTRC")?,
@@ -445,7 +541,7 @@ impl ToSrgb {
             b"GRAY" => (vec![tags.curve(b"kTRC")?], IDENTITY),
             other => {
                 return Err(Unconvertible::Unsupported(format!(
-                    "a `{}` colour space profile",
+                    "a `{}` colour space",
                     String::from_utf8_lossy(other).trim_end()
                 )));
             }
@@ -458,6 +554,10 @@ impl ToSrgb {
         if is_srgb(&curves, &matrix) {
             return None;
         }
+        Some(Self::from_shared(curves, matrix, Table::None))
+    }
+
+    fn from_shared(curves: Vec<Curve>, matrix: Matrix, table: Table) -> Self {
         let lut8 = curves
             .iter()
             .map(|curve| std::array::from_fn(|i| curve.eval(i as f64 / 255.0) as f32))
@@ -465,15 +565,16 @@ impl ToSrgb {
         let encode = (0..ENCODE_TABLE)
             .map(|i| srgb_encode(i as f64 / (ENCODE_TABLE - 1) as f64) as f32)
             .collect();
-        Some(Self {
+        Self {
             shared: Arc::new(Shared {
+                table,
                 curves,
                 matrix,
                 lut8,
                 lut16: OnceLock::new(),
                 encode,
             }),
-        })
+        }
     }
 
     /// Whether this converts grey (one colour channel) rather than RGB.
@@ -482,15 +583,57 @@ impl ToSrgb {
         self.shared.curves.len() == 1
     }
 
+    /// The conversion for CMYK pixels whose file carries `profile`, how it
+    /// goes about it, and why the profile could not be used, if so.
+    ///
+    /// CMYK means nothing without a conversion, so unlike
+    /// [`ToSrgb::from_profile`] this always gives one, by formula
+    /// ([`CmykConversion::Formula`]) without a usable profile: where there is
+    /// none, where it is of another kind of colour (an sRGB one left on a
+    /// CMYK file), as Chrome does, and where it is a CMYK profile that is
+    /// damaged, has no perceptual table, or has one over the limit
+    /// ([`Unconvertible::ClutTooLarge`]). Only the last three come with a
+    /// reason.
+    #[must_use]
+    pub fn for_cmyk(profile: Option<&[u8]>) -> (Self, CmykConversion, Option<Unconvertible>) {
+        let formula = |why| {
+            let op = Self::from_shared(Vec::new(), IDENTITY, Table::Inks);
+            (op, CmykConversion::Formula, why)
+        };
+        let Some(profile) = profile else {
+            return formula(None);
+        };
+        let space = profile.get(16..20);
+        if profile.get(36..40) == Some(b"acsp") && space != Some(b"CMYK") {
+            return formula(None);
+        }
+        match Self::from_profile(profile) {
+            Conversion::Convert(op) => (op, CmykConversion::Profile, None),
+            Conversion::Keep(why) => formula(Some(why)),
+            Conversion::AlreadySrgb => formula(None),
+        }
+    }
+
+    /// Whether this converts CMYK.
+    #[must_use]
+    pub fn is_cmyk(&self) -> bool {
+        match &self.shared.table {
+            Table::None => false,
+            Table::Lut(lut) => lut.inputs == 4,
+            Table::Inks => true,
+        }
+    }
+
     /// Whether pixels of `format` are what this profile describes: grey for
-    /// a grey profile, RGB for an RGB one, 8- or 16-bit or float.
+    /// a grey profile, RGB for an RGB one, CMYK for a CMYK one, whatever
+    /// their sample type.
     #[must_use]
     pub fn applies_to(&self, format: PixelFormat) -> bool {
-        let grey = matches!(
-            format.layout(),
-            ChannelLayout::Gray | ChannelLayout::GrayAlpha
-        );
-        grey == self.is_grey()
+        match format.layout() {
+            ChannelLayout::Gray | ChannelLayout::GrayAlpha => self.is_grey(),
+            ChannelLayout::Rgb | ChannelLayout::Rgba => !self.is_grey() && !self.is_cmyk(),
+            ChannelLayout::Cmyk => self.is_cmyk(),
+        }
     }
 }
 
@@ -605,6 +748,55 @@ impl Shared {
         })
     }
 
+    /// Convert by `convert`, from `inputs` channels (3 or 4) in 0..=1 to
+    /// encoded sRGB, with any alpha copied.
+    fn compute_table(
+        &self,
+        inputs: usize,
+        input: &Tile<'_>,
+        output: &mut TileMut<'_>,
+        convert: impl Fn([f32; 4], SampleKind) -> [f32; 3],
+    ) {
+        let (from_format, to_format) = (input.pixel(), output.pixel());
+        let (from_size, to_size) = (from_format.bytes_per_pixel(), to_format.bytes_per_pixel());
+        let kind = from_format.sample_kind();
+        let region = output.region();
+        for y in region.y..region.y + region.height {
+            let (Some(source), Some(target)) = (input.row(y), output.row_mut(y)) else {
+                continue;
+            };
+            // Neighbours are often the same, and the way through a table is
+            // long.
+            let mut last: Option<([f32; 4], [f32; 3])> = None;
+            for (from, to) in source
+                .chunks_exact(from_size)
+                .zip(target.chunks_exact_mut(to_size))
+            {
+                let mut device = [0.0; 4];
+                for (c, slot) in device.iter_mut().enumerate().take(inputs) {
+                    *slot = crate::convert::read(from, kind, c);
+                }
+                let rgb = match last {
+                    Some((seen, rgb)) if seen == device => rgb,
+                    _ => {
+                        let rgb = convert(device, kind);
+                        last = Some((device, rgb));
+                        rgb
+                    }
+                };
+                for (c, value) in rgb.into_iter().enumerate() {
+                    crate::convert::write(to, kind, c, value);
+                }
+                if to_format.has_alpha()
+                    && let (Some(to), Some(from)) =
+                        (to.get_mut(3 * kind.size()..), from.get(3 * kind.size()..))
+                {
+                    to.copy_from_slice(from);
+                }
+            }
+        }
+    }
+
     fn lut16(&self) -> &[Vec<f32>] {
         self.lut16.get_or_init(|| {
             self.curves
@@ -638,12 +830,29 @@ impl Op for ToSrgb {
                 "profile",
                 format!(
                     "a {} profile cannot describe {} pixels",
-                    if self.is_grey() { "grey" } else { "RGB" },
+                    if self.is_grey() {
+                        "grey"
+                    } else if self.is_cmyk() {
+                        "CMYK"
+                    } else {
+                        "RGB"
+                    },
                     input.pixel
                 ),
             ));
         }
-        Ok(*input)
+        let mut output = *input;
+        output.color = ColorModel::Srgb;
+        output.pixel = match input.pixel {
+            PixelFormat::Cmyk8 => PixelFormat::Rgb8,
+            PixelFormat::Cmyk16 => PixelFormat::Rgb16,
+            other => other,
+        };
+        Ok(output)
+    }
+
+    fn accepts_cmyk(&self) -> bool {
+        self.is_cmyk()
     }
 
     fn input_regions(&self, output: Region, _inputs: &[ImageDescriptor]) -> Result<Vec<Region>> {
@@ -659,6 +868,27 @@ impl Op for ToSrgb {
         let channels = format.channels();
         let colour = if self.is_grey() { 1 } else { 3 };
         let shared = &*self.shared;
+        match &shared.table {
+            Table::None => {}
+            Table::Lut(lut) => {
+                shared.compute_table(lut.inputs, input, output, |device, kind| {
+                    let xyz = lut.to_xyz(device);
+                    if kind == SampleKind::U8 {
+                        shared.convert(xyz)
+                    } else {
+                        mat_vec(&shared.matrix, xyz.map(f64::from))
+                            .map(|v| srgb_encode(v.clamp(0.0, 1.0)) as f32)
+                    }
+                });
+                return Ok(());
+            }
+            Table::Inks => {
+                shared.compute_table(4, input, output, |[c, m, y, k], _| {
+                    [c, m, y].map(|ink| (1.0 - ink) * (1.0 - k))
+                });
+                return Ok(());
+            }
+        }
         for y in region.y..region.y + region.height {
             let Some(source) = input.row(y) else { continue };
             let Some(target) = output.row_mut(y) else {
@@ -931,11 +1161,11 @@ mod tests {
             ToSrgb::from_profile(&lab_pcs),
             Conversion::Keep(Unconvertible::Unsupported(_))
         ));
-        // An RGB profile with only an A2B0 LUT has no colorants.
+        // A table that ends in its header, though the colorants are there.
         let lut_only = profile(b"RGB ", b"XYZ ", &[(b"A2B0", b"mft2\0\0\0\0".to_vec())]);
         assert!(matches!(
             ToSrgb::from_profile(&lut_only),
-            Conversion::Keep(Unconvertible::Unsupported(_))
+            Conversion::Keep(Unconvertible::Malformed(_))
         ));
         for broken in [&b"not a profile"[..], &[0_u8; 200][..]] {
             assert!(matches!(
@@ -949,6 +1179,84 @@ mod tests {
         assert!(matches!(
             ToSrgb::from_profile(&truncated),
             Conversion::Keep(Unconvertible::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn cmyk_without_its_own_profile_is_by_formula() {
+        use otf_pixels_core::TileBuf;
+        let by_formula = |profile: Option<&[u8]>| {
+            let (op, how, why) = ToSrgb::for_cmyk(profile);
+            assert_eq!((how, why), (CmykConversion::Formula, None));
+            op
+        };
+        by_formula(Some(&rgb_profile(gamma(2.2))));
+        by_formula(Some(&profile(b"GRAY", b"XYZ ", &[(b"kTRC", gamma(1.0))])));
+        let op = by_formula(None);
+        assert!(op.is_cmyk() && op.accepts_cmyk());
+        assert!(!op.applies_to(PixelFormat::Rgb8) && op.applies_to(PixelFormat::Cmyk16));
+        // Every pair of ink and black, as Skia rounds it.
+        let input = ImageDescriptor::new(256, 256, PixelFormat::Cmyk8).unwrap();
+        let inks: Vec<u8> = (0..=255_u8)
+            .flat_map(|k| (0..=255_u8).flat_map(move |c| [c, 255 - c, 0, k]))
+            .collect();
+        let source = TileBuf::from_vec(input.region(), input.pixel, inks.clone()).unwrap();
+        let output = op.output_descriptor(&[input]).unwrap();
+        assert_eq!(
+            (output.pixel, output.color),
+            (PixelFormat::Rgb8, ColorModel::Srgb)
+        );
+        let mut target = TileBuf::for_image(&output).unwrap();
+        op.compute(
+            &[source.as_tile().unwrap()],
+            &mut target.as_tile_mut().unwrap(),
+        )
+        .unwrap();
+        for (ink, rgb) in inks.chunks_exact(4).zip(target.bytes().chunks_exact(3)) {
+            for c in 0..3 {
+                let product = u32::from(255 - ink[c]) * u32::from(255 - ink[3]);
+                assert_eq!(u32::from(rgb[c]), (product + 127) / 255, "{ink:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cmyk_profile_that_does_not_convert_gives_the_formula_and_why() {
+        let why = |profile: &[u8]| {
+            let (op, how, why) = ToSrgb::for_cmyk(Some(profile));
+            assert!(op.is_cmyk());
+            assert_eq!(how, CmykConversion::Formula);
+            why.unwrap()
+        };
+        assert!(matches!(why(b"not a profile"), Unconvertible::Malformed(_)));
+        let cut_short = profile(b"CMYK", b"Lab ", &[(b"A2B0", b"mft2".to_vec())]);
+        assert!(matches!(why(&cut_short), Unconvertible::Malformed(_)));
+        let no_table = profile(b"CMYK", b"Lab ", &[]);
+        assert!(matches!(why(&no_table), Unconvertible::Unsupported(_)));
+    }
+
+    #[test]
+    fn a_failed_conversion_is_a_typed_error() {
+        use otf_pixels_core::ErrorCode;
+        let code = |why: Unconvertible| PixelsError::from(why).code();
+        assert_eq!(
+            code(Unconvertible::Malformed("damaged")),
+            ErrorCode::Malformed
+        );
+        assert_eq!(
+            code(Unconvertible::Unsupported("a space".into())),
+            ErrorCode::Unsupported
+        );
+        assert!(matches!(
+            PixelsError::from(Unconvertible::ClutTooLarge {
+                requested: 9,
+                allowed: 8
+            }),
+            PixelsError::LimitExceeded {
+                limit: Limit::IccClut,
+                requested: 9,
+                allowed: 8,
+            }
         ));
     }
 

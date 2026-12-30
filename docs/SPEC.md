@@ -35,9 +35,18 @@ implementation detail and may change without notice.
   an output keeps them, density when set or kept; see EMBEDDING.md for
   where each format puts them. PNG text after the image data is not read.
 - JPEG headers: `read_jpeg_header` describes a JPEG without decoding it,
-  CMYK and YCCK included (their pixels are `Unsupported`), with the Adobe
+  CMYK and YCCK included, with the Adobe
   APP14 transform and whether CMYK is stored inverted, for containers that
   embed JPEG data unchanged.
+- CMYK: JPEG (CMYK and YCCK, baseline and progressive) and TIFF (`Separated`,
+  8 and 16 bits) open as sRGB whatever `OpenOptions::to_srgb` says, through
+  their profile. Without a CMYK profile the colours are assumed, by
+  `R = (1 − C)(1 − K)` as in Chrome, and `SourceMetadata::cmyk_conversion`
+  says so. A CMYK profile that is damaged or too large counts as none, and
+  `SourceMetadata::cmyk_profile_error` says why. `SourceMetadata::icc` keeps
+  the profile, used or not; no output carries it. JPEG ink is taken as
+  inverted with an Adobe marker or without, and
+  `JpegHeader::ink_inversion` says which (ADR-0025). CMYK is not written.
 - Image diff: `Image::diff(other, options)` is pixelmatch 8's comparison
   (same counts and diff image), on RGBA8 sRGB, for visual regression tests.
 - Renderer pixels: `Image::to_linear_premultiplied` and
@@ -120,14 +129,20 @@ implementation detail and may change without notice.
 
 v1 supports: `Gray8`, `Gray16`, `GrayA8`, `Rgb8`, `Rgba8`, `Rgb16`,
 `Rgba16`, `RgbF32`, `RgbaF32` (f32 used internally for filter math).
+`Cmyk8` and `Cmyk16` (full scale is full ink) exist only to be converted to
+sRGB: no other op takes them and no encoder writes them (ADR-0024).
 Color space: pixels without a profile are sRGB. An embedded ICC profile is
 read from PNG (`iCCP`), JPEG (`APP2`), WebP (`ICCP`), TIFF (tag 34675) and
 AVIF (`colr`), carried through the pipeline (`Image::icc_profile`), and
 written into any output format with a place for one; GIF and raw drop it.
 Opening converts matrix/TRC RGB and grey profiles to sRGB (relative
 colorimetric, clipped, within one step of lcms2) and drops the profile
-(`OpenOptions::to_srgb`, default on; ADR-0015). Other profiles are kept
-unconverted. A colour space stated without a profile, AVIF's CICP code
+(`OpenOptions::to_srgb`, default on; ADR-0015). RGB and CMYK profiles with
+an `A2B0` table (`lut8`, `lut16`, `mAB`, `mBA`; XYZ or Lab) convert through
+it, perceptual, tetrahedrally interpolated, without black point compensation
+and also within one step of lcms2 (ADR-0024). A table may hold 4 194 304
+values; a larger one is refused before it is allocated. Other profiles, and
+ones that are damaged or too large, are kept unconverted. A colour space stated without a profile, AVIF's CICP code
 points (`nclx`, else the AV1 sequence header) and JPEG XL's colour
 encoding, converts the same way (`Image::to_srgb` uses it when no profile
 is set): any RGB primaries with sRGB, linear, gamma or BT.709 curves. HDR

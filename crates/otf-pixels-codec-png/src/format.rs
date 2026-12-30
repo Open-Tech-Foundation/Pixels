@@ -457,13 +457,6 @@ impl<S: Source> ChunkStream<S> {
             open: false,
         }
     }
-
-    /// Whether the open chunk's payload has been fully read.
-    #[must_use]
-    pub const fn payload_done(&self) -> bool {
-        self.remaining == 0
-    }
-
     /// Whether the open chunk may be skipped if unrecognised (§5.4).
     #[must_use]
     pub const fn is_ancillary(&self) -> bool {

@@ -94,8 +94,30 @@ pub fn raster(data: &[u8], len: usize) -> Option<Vec<u8>> {
 /// One of `files` with up to four bytes changed, both as `data` says, or
 /// `None` if it is too short to say. Damage to a valid file gets deeper than
 /// a mutation of one, most of which end in the headers.
+///
+/// An input as short as the longest recipe is one: which file, how many
+/// edits, then each one's place and change. Of a longer one the recipe is a
+/// hash. Those are mostly mutated files, which all start alike: read as they
+/// are, `RIFF` and what follows would name one and the same edit for nearly
+/// every input of a grown WebP corpus.
 pub fn edited(data: &[u8], files: &[&[u8]]) -> Option<Vec<u8>> {
-    let [file, count, edits @ ..] = data else {
+    const RECIPE: usize = 2 + 4 * 3;
+    let hashed = (data.len() > RECIPE).then(|| {
+        let mut hash = [0xcbf2_9ce4_8422_2325_u64, 0x9e37_79b9_7f4a_7c15];
+        for &byte in data {
+            for half in &mut hash {
+                *half = (*half ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        // FNV leaves the low bits weak; this is SplitMix64's finish.
+        hash.map(|half| {
+            let half = (half ^ (half >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let half = (half ^ (half >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (half ^ (half >> 31)).to_le_bytes()
+        })
+        .concat()
+    });
+    let [file, count, edits @ ..] = hashed.as_deref().unwrap_or(data) else {
         return None;
     };
     let mut out = files.get(usize::from(*file) % files.len())?.to_vec();
@@ -188,4 +210,265 @@ pub fn built_png(data: &[u8]) -> Option<Vec<u8>> {
     chunk(b"IDAT", &zlib_compress(&lines, Level::FAST).unwrap());
     chunk(b"IEND", &[]);
     Some(png)
+}
+
+/// Writes DEFLATE's bits, the first in the lowest.
+#[derive(Default)]
+struct Bits {
+    bytes: Vec<u8>,
+    used: u32,
+}
+
+impl Bits {
+    fn put(&mut self, value: u32, count: u32) {
+        for i in 0..count {
+            if self.used == 0 {
+                self.bytes.push(0);
+            }
+            *self.bytes.last_mut().unwrap() |= ((value >> i & 1) as u8) << self.used;
+            self.used = (self.used + 1) % 8;
+        }
+    }
+
+    /// A Huffman code, which goes highest bit first.
+    fn code(&mut self, (code, length): (u32, u32)) {
+        assert!(length > 0, "a symbol without a code");
+        for i in (0..length).rev() {
+            self.put(code >> i & 1, 1);
+        }
+    }
+}
+
+/// The canonical code of each symbol (RFC 1951 §3.2.2), and its length.
+fn canonical(lengths: &[u32]) -> Vec<(u32, u32)> {
+    let mut codes = vec![(0, 0); lengths.len()];
+    let mut next = 0;
+    for length in 1..=15 {
+        for (symbol, _) in lengths.iter().enumerate().filter(|&(_, &l)| l == length) {
+            codes[symbol] = (next, length);
+            next += 1;
+        }
+        next <<= 1;
+    }
+    codes
+}
+
+/// The bytes of an input in turn, and zeros after them.
+struct Input<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Input<'_> {
+    fn byte(&mut self) -> usize {
+        let byte = self.data.get(self.at).copied().unwrap_or(0);
+        self.at += 1;
+        usize::from(byte)
+    }
+
+    /// Lengths of a complete code for the `used` symbols, at least two: one
+    /// leaf, split until there are enough, where the input says.
+    fn lengths(&mut self, used: &[bool]) -> Vec<u32> {
+        let count = used.iter().filter(|&&u| u).count();
+        let mut leaves = vec![0];
+        while leaves.len() < count {
+            let mut at = self.byte() % leaves.len();
+            while leaves[at] == 15 {
+                at = (at + 1) % leaves.len();
+            }
+            leaves[at] += 1;
+            leaves.push(leaves[at]);
+        }
+        let mut leaves = leaves.into_iter();
+        used.iter()
+            .map(|&u| if u { leaves.next().unwrap() } else { 0 })
+            .collect()
+    }
+}
+
+/// One step of a DEFLATE block.
+enum Token {
+    Literal(u8),
+    /// Length symbol less 257 and its extra bits; distance symbol and its.
+    Match([usize; 2], [usize; 2]),
+}
+
+/// A whole DEFLATE stream that `data` describes, and what it inflates to:
+/// stored, fixed and dynamic blocks, with codes of any shape, literals, and
+/// matches of any length and distance there is. `None` if `data` is too
+/// short. Damage to a compressed stream seldom gets as far: a table stops
+/// being a code, or a distance points before the start.
+pub fn built_deflate(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    /// Extra bits of length symbol `s` + 257, and of distance symbol `s`.
+    fn extra(s: usize, first: usize, per: usize) -> usize {
+        if s < first { 0 } else { s / per - 1 }
+    }
+    if data.len() < 4 {
+        return None;
+    }
+    // The first length or distance each symbol stands for (§3.2.5).
+    let bases = |count: usize, start: usize, first, per| {
+        let mut base = start;
+        (0..count)
+            .map(|s| {
+                let this = base;
+                base += 1 << extra(s, first, per);
+                this
+            })
+            .collect::<Vec<usize>>()
+    };
+    let mut length_bases = bases(28, 3, 8, 4);
+    length_bases.push(258);
+    let distance_bases = bases(30, 1, 4, 2);
+    let length_extra = |s| if s == 28 { 0 } else { extra(s, 8, 4) };
+
+    let mut input = Input { data, at: 0 };
+    let mut bits = Bits::default();
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let head = input.byte();
+        let start = out.len();
+        let mut tokens = Vec::new();
+        for _ in 0..head / 4 {
+            let kind = input.byte();
+            // A stored block (type 0) has only literals.
+            if kind % 2 == 0 || out.is_empty() || head % 4 == 0 {
+                out.push(input.byte() as u8);
+                tokens.push(Token::Literal(out[out.len() - 1]));
+                continue;
+            }
+            let symbol = kind / 2 % 29;
+            let mut more = input.byte() % (1 << length_extra(symbol));
+            if symbol == 27 {
+                // Its last value, 258, has a symbol of its own.
+                more = more.min(30);
+            }
+            let reach = out.len().min(32_768);
+            let distance = 1 + (input.byte() << 8 | input.byte()) % reach;
+            let far = distance_bases.partition_point(|&base| base <= distance) - 1;
+            for _ in 0..length_bases[symbol] + more {
+                out.push(out[out.len() - distance]);
+            }
+            tokens.push(Token::Match(
+                [symbol, more],
+                [far, distance - distance_bases[far]],
+            ));
+        }
+        let last = input.at >= data.len();
+        bits.put(u32::from(last), 1);
+        let (literals, distances) = match head % 4 {
+            0 => {
+                bits.put(0, 2);
+                bits.used = 0;
+                let length = (out.len() - start) as u16;
+                bits.bytes.extend(length.to_le_bytes());
+                bits.bytes.extend((!length).to_le_bytes());
+                bits.bytes.extend(&out[start..]);
+                if last {
+                    return Some((bits.bytes, out));
+                }
+                continue;
+            }
+            1 => {
+                bits.put(1, 2);
+                let lengths = (0..288).map(|s| match s {
+                    0..144 => 8,
+                    144..256 => 9,
+                    256..280 => 7,
+                    _ => 8,
+                });
+                (lengths.collect::<Vec<u32>>(), vec![5; 30])
+            }
+            _ => {
+                bits.put(2, 2);
+                // Literal 0 and the end, so there are two; and two distances
+                // if there are any.
+                let mut literals = vec![false; 286];
+                literals[0] = true;
+                literals[256] = true;
+                let mut distances = vec![false; 30];
+                for token in &tokens {
+                    match token {
+                        Token::Literal(byte) => literals[usize::from(*byte)] = true,
+                        Token::Match([length, _], [far, _]) => {
+                            literals[257 + length] = true;
+                            distances[..2].fill(true);
+                            distances[*far] = true;
+                        }
+                    }
+                }
+                let cut = |used: &mut Vec<bool>, least: usize| {
+                    let end = used.iter().rposition(|&u| u).map_or(0, |at| at + 1);
+                    used.truncate(end.max(least));
+                };
+                cut(&mut literals, 257);
+                cut(&mut distances, 1);
+                let literals = input.lengths(&literals);
+                let distances = if distances.iter().any(|&u| u) {
+                    input.lengths(&distances)
+                } else {
+                    vec![0]
+                };
+                write_tables(&mut bits, &literals, &distances);
+                (literals, distances)
+            }
+        };
+        let (literals, distances) = (canonical(&literals), canonical(&distances));
+        for token in tokens {
+            match token {
+                Token::Literal(byte) => bits.code(literals[usize::from(byte)]),
+                Token::Match([length, more], [far, further]) => {
+                    bits.code(literals[257 + length]);
+                    bits.put(more as u32, length_extra(length) as u32);
+                    bits.code(distances[far]);
+                    bits.put(further as u32, extra(far, 4, 2) as u32);
+                }
+            }
+        }
+        bits.code(literals[256]);
+        if last {
+            return Some((bits.bytes, out));
+        }
+    }
+}
+
+/// A dynamic block's two tables (RFC 1951 §3.2.7), runs shortened.
+fn write_tables(bits: &mut Bits, literals: &[u32], distances: &[u32]) {
+    bits.put(literals.len() as u32 - 257, 5);
+    bits.put(distances.len() as u32 - 1, 5);
+    // Nineteen symbols: thirteen codes of 4 bits and six of 5 are complete.
+    let lengths: Vec<u32> = (0..19).map(|s| if s < 13 { 4 } else { 5 }).collect();
+    let codes = canonical(&lengths);
+    bits.put(19 - 4, 4);
+    for symbol in [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ] {
+        bits.put(lengths[symbol], 3);
+    }
+    let all = [literals, distances].concat();
+    let mut at = 0;
+    while let Some(&length) = all.get(at) {
+        let run = all[at..].iter().take_while(|&&l| l == length).count();
+        at += match (length, run) {
+            (0, 11..) => {
+                bits.code(codes[18]);
+                bits.put(run.min(138) as u32 - 11, 7);
+                run.min(138)
+            }
+            (0, 3..) => {
+                bits.code(codes[17]);
+                bits.put(run as u32 - 3, 3);
+                run
+            }
+            (1.., 3..) if at > 0 && all[at - 1] == length => {
+                bits.code(codes[16]);
+                bits.put(run.min(6) as u32 - 3, 2);
+                run.min(6)
+            }
+            _ => {
+                bits.code(codes[length as usize]);
+                1
+            }
+        };
+    }
 }

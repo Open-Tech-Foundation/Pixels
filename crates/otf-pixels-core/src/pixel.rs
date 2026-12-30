@@ -60,6 +60,9 @@ pub enum ChannelLayout {
     Rgb,
     /// Red, green, blue, plus unassociated alpha.
     Rgba,
+    /// Cyan, magenta, yellow, black: how much of each ink, full scale being
+    /// all of it.
+    Cmyk,
 }
 
 impl ChannelLayout {
@@ -70,7 +73,7 @@ impl ChannelLayout {
             Self::Gray => 1,
             Self::GrayAlpha => 2,
             Self::Rgb => 3,
-            Self::Rgba => 4,
+            Self::Rgba | Self::Cmyk => 4,
         }
     }
 
@@ -107,10 +110,17 @@ pub enum PixelFormat {
     RgbF32,
     /// 32-bit float RGBA.
     RgbaF32,
+    /// 8-bit CMYK, 255 being full ink. What a CMYK file decodes to; no op
+    /// takes it but the conversion to sRGB
+    /// ([`Op::accepts_cmyk`](crate::Op::accepts_cmyk)).
+    Cmyk8,
+    /// 16-bit CMYK, 65535 being full ink, as [`Self::Cmyk8`].
+    Cmyk16,
 }
 
 impl PixelFormat {
-    /// Every pixel format supported in v1.
+    /// Every pixel format ops work in: all but the CMYK ones, which are only
+    /// converted from.
     pub const ALL: &'static [Self] = &[
         Self::Gray8,
         Self::Gray16,
@@ -131,6 +141,7 @@ impl PixelFormat {
             Self::GrayA8 => ChannelLayout::GrayAlpha,
             Self::Rgb8 | Self::Rgb16 | Self::RgbF32 => ChannelLayout::Rgb,
             Self::Rgba8 | Self::Rgba16 | Self::RgbaF32 => ChannelLayout::Rgba,
+            Self::Cmyk8 | Self::Cmyk16 => ChannelLayout::Cmyk,
         }
     }
 
@@ -148,6 +159,8 @@ impl PixelFormat {
             (ChannelLayout::Rgba, SampleKind::U8) => Some(Self::Rgba8),
             (ChannelLayout::Rgba, SampleKind::U16) => Some(Self::Rgba16),
             (ChannelLayout::Rgba, SampleKind::F32) => Some(Self::RgbaF32),
+            (ChannelLayout::Cmyk, SampleKind::U8) => Some(Self::Cmyk8),
+            (ChannelLayout::Cmyk, SampleKind::U16) => Some(Self::Cmyk16),
             _ => None,
         }
     }
@@ -156,8 +169,8 @@ impl PixelFormat {
     #[must_use]
     pub const fn sample_kind(self) -> SampleKind {
         match self {
-            Self::Gray8 | Self::GrayA8 | Self::Rgb8 | Self::Rgba8 => SampleKind::U8,
-            Self::Gray16 | Self::Rgb16 | Self::Rgba16 => SampleKind::U16,
+            Self::Gray8 | Self::GrayA8 | Self::Rgb8 | Self::Rgba8 | Self::Cmyk8 => SampleKind::U8,
+            Self::Gray16 | Self::Rgb16 | Self::Rgba16 | Self::Cmyk16 => SampleKind::U16,
             Self::RgbF32 | Self::RgbaF32 => SampleKind::F32,
         }
     }
@@ -196,6 +209,8 @@ impl PixelFormat {
             Self::Rgba16 => "rgba16",
             Self::RgbF32 => "rgbf32",
             Self::RgbaF32 => "rgbaf32",
+            Self::Cmyk8 => "cmyk8",
+            Self::Cmyk16 => "cmyk16",
         }
     }
 }
@@ -218,6 +233,8 @@ pub enum ColorModel {
     /// sRGB primaries and transfer function; the v1 assumption for all input.
     #[default]
     Srgb,
+    /// Ink amounts, in the space of an ICC profile if there is one.
+    Cmyk,
 }
 
 /// A channel sample type that kernels can be monomorphized over.
@@ -345,6 +362,19 @@ mod tests {
         assert_eq!(PixelFormat::Rgba16.bytes_per_pixel(), 8);
         assert_eq!(PixelFormat::RgbF32.bytes_per_pixel(), 12);
         assert_eq!(PixelFormat::RgbaF32.bytes_per_pixel(), 16);
+    }
+
+    #[test]
+    fn cmyk_has_four_channels_and_no_alpha() {
+        for (format, size) in [(PixelFormat::Cmyk8, 4), (PixelFormat::Cmyk16, 8)] {
+            assert_eq!(format.bytes_per_pixel(), size);
+            assert!(!format.has_alpha());
+            assert_eq!(
+                PixelFormat::from_parts(format.layout(), format.sample_kind()),
+                Some(format)
+            );
+            assert!(!PixelFormat::ALL.contains(&format));
+        }
     }
 
     #[test]

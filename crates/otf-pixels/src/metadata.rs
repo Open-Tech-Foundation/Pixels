@@ -13,6 +13,8 @@ use otf_pixels_core::{
     ImageDescriptor, Orientation, PixelFormat, SampleKind,
 };
 
+use otf_pixels_ops::{CmykConversion, Unconvertible};
+
 /// What a source file says about itself, read from its headers (sharp's
 /// `metadata()`). Nothing here costs a pixel decode.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +67,12 @@ pub struct SourceMetadata {
     /// The well-known space the stored pixels are in, from the profile or
     /// the stated encoding; sRGB when neither is present.
     pub colour_space: ColourSpace,
+    /// For a CMYK file, how its pixels became sRGB: through its profile, or
+    /// by a formula that assumes what its inks look like.
+    pub cmyk_conversion: Option<CmykConversion>,
+    /// Why a CMYK file's own profile could not be used, so that the formula
+    /// was. `None` if it was used, or there is none for CMYK.
+    pub cmyk_profile_error: Option<Unconvertible>,
     /// The EXIF block, TIFF-structured, as the file stores it.
     pub exif: Option<Arc<[u8]>>,
     /// The XMP packet.
@@ -118,6 +126,8 @@ impl SourceMetadata {
             icc: icc.map(Arc::from),
             colour_encoding: None,
             colour_space: ColourSpace::Srgb,
+            cmyk_conversion: None,
+            cmyk_profile_error: None,
             exif: exif.map(Arc::from),
             xmp,
         }

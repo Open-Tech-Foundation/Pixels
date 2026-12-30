@@ -28,7 +28,7 @@ impl ConvertFormat {
 }
 
 /// One sample at `index` of a pixel, as 0..=1.
-fn read(pixel: &[u8], kind: SampleKind, index: usize) -> f32 {
+pub(crate) fn read(pixel: &[u8], kind: SampleKind, index: usize) -> f32 {
     match kind {
         SampleKind::U8 => f32::from(pixel.get(index).copied().unwrap_or(0)) / 255.0,
         SampleKind::U16 => {
@@ -50,7 +50,7 @@ fn read(pixel: &[u8], kind: SampleKind, index: usize) -> f32 {
     }
 }
 
-fn write(pixel: &mut [u8], kind: SampleKind, index: usize, value: f32) {
+pub(crate) fn write(pixel: &mut [u8], kind: SampleKind, index: usize, value: f32) {
     match kind {
         SampleKind::U8 => {
             if let Some(slot) = pixel.get_mut(index) {
@@ -80,6 +80,11 @@ pub(crate) fn to_rgba(pixel: &[u8], format: PixelFormat) -> [f32; 4] {
         ChannelLayout::GrayAlpha => [at(0), at(0), at(0), at(1)],
         ChannelLayout::Rgb => [at(0), at(1), at(2), 1.0],
         ChannelLayout::Rgba => [at(0), at(1), at(2), at(3)],
+        ChannelLayout::Cmyk => {
+            let paper = 1.0 - at(3);
+            let light = |i| (1.0 - at(i)) * paper;
+            [light(0), light(1), light(2), 1.0]
+        }
     }
 }
 
@@ -103,6 +108,8 @@ pub(crate) fn from_rgba(rgba: [f32; 4], pixel: &mut [u8], format: PixelFormat) {
                 write(pixel, kind, i, v);
             }
         }
+        // `ConvertFormat` refuses to convert to it.
+        ChannelLayout::Cmyk => pixel.fill(0),
     }
 }
 
@@ -126,6 +133,9 @@ impl Op for ConvertFormat {
         let [input] = inputs else {
             return Err(PixelsError::graph("convert_format takes exactly one input"));
         };
+        if self.to.layout() == ChannelLayout::Cmyk {
+            return Err(PixelsError::unsupported("converting to CMYK"));
+        }
         ImageDescriptor::new(input.width, input.height, self.to)
     }
 

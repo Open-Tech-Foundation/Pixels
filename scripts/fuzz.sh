@@ -19,7 +19,7 @@ seconds="${1:-120}"
 shift || true
 targets=("$@")
 if [ ${#targets[@]} -eq 0 ]; then
-    targets=(png_decode inflate png_roundtrip jpeg_decode jpeg_roundtrip avif_decode jxl_decode gif_decode webp_decode animated_roundtrip)
+    targets=(png_decode inflate png_roundtrip jpeg_decode jpeg_roundtrip avif_decode jxl_decode gif_decode webp_decode icc animated_roundtrip)
 fi
 target="$(rustc +nightly -vV | sed -n 's/^host: //p')"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +33,7 @@ for fuzz_target in "${targets[@]}"; do
     seeds=("corpus/$fuzz_target")
     case "$fuzz_target" in
         *_decode) seeds+=("$root/crates/otf-pixels-codec-${fuzz_target%_decode}/tests/fixtures") ;;
+        icc) seeds+=("$root/crates/otf-pixels/tests/fixtures/icc" "$root/crates/otf-pixels/tests/fixtures/icc_lut") ;;
         inflate) seeds+=("$root/crates/otf-pixels-codec-png/tests/fixtures/zlib") ;;
     esac
     cargo +nightly fuzz run --target "$target" "$fuzz_target" "${seeds[@]}" \

@@ -184,6 +184,9 @@ pub enum ColourSpace {
     Rec2020,
     /// Adobe RGB (1998).
     AdobeRgb,
+    /// CMYK ink amounts, with or without a profile. Only a file's stored
+    /// pixels are; they are converted to sRGB on opening.
+    Cmyk,
     /// Something else: a profile or encoding that is none of the above,
     /// one that cannot be read, or a high-dynamic-range curve.
     Other,

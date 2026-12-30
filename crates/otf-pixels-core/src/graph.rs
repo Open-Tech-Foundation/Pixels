@@ -9,7 +9,9 @@
 //! exists, its output shape is already known, so [`Image::metadata`] is a field
 //! read rather than a traversal.
 
-use crate::{Format, ImageDescriptor, Metadata, Op, PixelsError, Producer, Region, Result};
+use crate::{
+    ChannelLayout, Format, ImageDescriptor, Metadata, Op, PixelsError, Producer, Region, Result,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -252,6 +254,16 @@ impl Image {
             )));
         }
         let descriptors: Vec<ImageDescriptor> = inputs.iter().map(Self::descriptor).collect();
+        if let Some(input) = descriptors
+            .iter()
+            .find(|d| d.pixel.layout() == ChannelLayout::Cmyk && !op.accepts_cmyk())
+        {
+            return Err(PixelsError::unsupported(format!(
+                "{} on {} pixels; convert them to sRGB first",
+                op.name(),
+                input.pixel
+            )));
+        }
         let descriptor = op.output_descriptor(&descriptors)?;
         let format = first.format;
         Ok(Self {

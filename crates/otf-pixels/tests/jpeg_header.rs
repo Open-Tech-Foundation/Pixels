@@ -1,5 +1,4 @@
-//! A CMYK JPEG's header is readable for embedding unchanged, though its
-//! pixels are not decoded.
+//! A CMYK JPEG's header is readable for embedding it unchanged.
 //!
 //! `cmyk-adobe.jpg` was written by Pillow 11 (libjpeg): 48x32, four
 //! components, an Adobe APP14 marker with transform 0, samples inverted as
@@ -12,7 +11,7 @@
 
 use std::io::Cursor;
 
-use otf_pixels::{AdobeTransform, ErrorCode, Image, JpegColour, read_jpeg_header};
+use otf_pixels::{AdobeTransform, Image, JpegColour, read_jpeg_header};
 
 const CMYK: &[u8] = include_bytes!("../../otf-pixels-codec-jpeg/tests/fixtures/cmyk-adobe.jpg");
 
@@ -42,12 +41,4 @@ fn an_rgb_jpeg_header_matches_its_decode() {
     );
     assert_eq!(header.colour, JpegColour::YCbCr);
     assert!(!header.inverted());
-}
-
-#[test]
-fn cmyk_pixels_are_still_refused() {
-    let error = Image::from_stream(Cursor::new(CMYK.to_vec()))
-        .err()
-        .unwrap();
-    assert_eq!(error.code(), ErrorCode::Unsupported);
 }

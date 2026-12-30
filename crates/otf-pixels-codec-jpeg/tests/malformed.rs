@@ -3,7 +3,7 @@
 //! Two kinds of refusal, and the difference between them is part of the API:
 //!
 //! - [`ErrorCode::Unsupported`] — the file is a valid JPEG that this codec
-//!   does not own. Progressive, arithmetic-coded, 12-bit and CMYK files are
+//!   does not own. Progressive, arithmetic-coded, and 12-bit files are
 //!   real images a caller may reasonably hold, and the error says so, because
 //!   a host binding routes on it (SPEC §Embedding notes) and because a wrapped
 //!   codec can take over later without any caller changing.
@@ -68,12 +68,6 @@ fn progressive_jpeg_is_decoded() {
         (decoder.descriptor().width, decoder.descriptor().height),
         (48, 32)
     );
-}
-
-#[test]
-fn cmyk_jpeg_is_unsupported_not_malformed() {
-    let error = open(&read_fixture("cmyk")).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::Unsupported, "{error}");
 }
 
 #[test]

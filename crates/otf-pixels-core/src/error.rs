@@ -86,6 +86,9 @@ pub enum Limit {
     /// Laying out a drawing's text box takes more steps than the drawing's
     /// own limits allow (otf-2d-engine-draw's `Limits::text_work`).
     TextWork,
+    /// An ICC profile's colour lookup table has more values than are
+    /// interpolated through.
+    IccClut,
 }
 
 impl Limit {
@@ -98,6 +101,7 @@ impl Limit {
             Self::MaxFrames => "max_frames",
             Self::MaxAnimationPixels => "max_animation_pixels",
             Self::TextWork => "text_work",
+            Self::IccClut => "icc_clut",
         }
     }
 }

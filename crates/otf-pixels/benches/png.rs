@@ -3,7 +3,11 @@
 //! ```text
 //! tsr bench:png
 //! cargo bench -p otf-pixels --features draw --bench png -- [file...]
+//! cargo bench -p otf-pixels --features draw --bench png -- --save=<dir>
 //! ```
+//!
+//! With `--save` nothing is timed: the overlay is written at levels 1 and 7,
+//! as the test input for otf-compress in `testdata/overlay`.
 //!
 //! Three pictures of 1200 × 630, the size of a social card: a card (flat
 //! areas, a gradient, antialiased text), opaque RGBA as a renderer gives it;
@@ -41,6 +45,18 @@ const LEVELS: [u8; 6] = [0, 1, 3, 6, 7, 9];
 const BUDGET: Duration = Duration::from_millis(700);
 
 fn main() {
+    let save = std::env::args().find_map(|a| a.strip_prefix("--save=").map(str::to_owned));
+    if let Some(dir) = save {
+        let image = overlay();
+        for level in [1, 7] {
+            let options = EncodeOptions::default()
+                .with_compression_level(level)
+                .unwrap();
+            let png = image.clone().output(Format::Png, options).bytes().unwrap();
+            std::fs::write(format!("{dir}/overlay-level{level}.png"), png).unwrap();
+        }
+        return;
+    }
     println!(
         "{:<12} {:>5} {:>9} {:>11}",
         "picture", "level", "ms", "bytes"

@@ -112,6 +112,8 @@ pub mod tag {
     pub const TILE_OFFSETS: u16 = 324;
     /// Compressed byte count of each tile.
     pub const TILE_BYTE_COUNTS: u16 = 325;
+    /// `InkSet`: which inks a separated image is of.
+    pub const INK_SET: u16 = 332;
     /// Extra channel semantics, which is where alpha is declared.
     pub const EXTRA_SAMPLES: u16 = 338;
     /// Sample format: unsigned, signed or float.

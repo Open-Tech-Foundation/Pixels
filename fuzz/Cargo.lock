@@ -71,20 +71,20 @@ dependencies = [
 
 [[package]]
 name = "otf-compress"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
+checksum = "b30e24eadf8e9f33c6dfcb34ae77ea1e7581cf4926b737c26c7c1c9c9bcd8baf"
 
 [[package]]
 name = "otf-pixels-codec-avif"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-gif"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-compress",
  "otf-pixels-core",
@@ -93,21 +93,21 @@ dependencies = [
 
 [[package]]
 name = "otf-pixels-codec-jpeg"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-jxl"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-png"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-compress",
  "otf-pixels-core",
@@ -116,14 +116,14 @@ dependencies = [
 
 [[package]]
 name = "otf-pixels-codec-webp"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-core"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "otf-pixels-fuzz"
@@ -137,11 +137,12 @@ dependencies = [
  "otf-pixels-codec-png",
  "otf-pixels-codec-webp",
  "otf-pixels-core",
+ "otf-pixels-ops",
 ]
 
 [[package]]
 name = "otf-pixels-ops"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "otf-pixels-core",
 ]

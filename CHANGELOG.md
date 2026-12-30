@@ -6,6 +6,63 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
+### Added
+- LUT-based ICC profiles convert to sRGB (ADR-0024): `lut8`, `lut16`, `mAB`
+  and `mBA` tables of 3 or 4 channels, to XYZ or Lab, through the perceptual
+  table (`A2B0`) with tetrahedral interpolation. Within 1 of 255 of lcms2. An
+  RGB image with such a profile is now converted on opening, where before it
+  was left as stored with the profile attached.
+- `PixelFormat::Cmyk8` and `Cmyk16`, which `ToSrgb` converts to `Rgb8` and
+  `Rgb16` through a CMYK profile. No other op takes them
+  (`Op::accepts_cmyk`).
+- `Limit::IccClut`: a profile's lookup table may hold 4 194 304 values, which
+  is checked before anything is allocated. `PixelsError` converts from
+  `Unconvertible`.
+- An `icc` fuzz target.
+- `testdata/overlay`: the overlay of `tsr bench:png` as a test input for
+  otf-compress, whose 0.4 makes it larger than 0.3 did.
+- CMYK and YCCK JPEGs, baseline and progressive, and 8- and 16-bit CMYK TIFFs
+  open, as sRGB (ADR-0025). They are converted through their CMYK profile.
+  Without one the colours are assumed, by the formula Chrome uses, and
+  `SourceMetadata::cmyk_conversion` says which it was. With a CMYK
+  profile that is damaged or too large the formula is used as well, and
+  `SourceMetadata::cmyk_profile_error` says why. `SourceMetadata::icc` keeps
+  the file's profile; the converted image and its outputs do not carry it.
+- `JpegHeader::ink_inversion`: whether the decoder takes a four-component JPEG
+  as inverted because an Adobe marker says so or by assumption, for a PDF
+  that embeds the file and is to match.
+- `ToSrgb::for_cmyk`, `CmykConversion` and `ColourSpace::Cmyk`.
+
+### Changed
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.8
+  (`otf-2d-engine-*`) and `otf-fonts-*` 0.12, whose types are part of its
+  API; build scenes with the same versions. Scene bytes are version 10, and
+  older ones are refused: encode the scene again. A box shadow with no blur
+  now has hard edges on whole pixels. Scenes may use conic gradients and
+  shadows with elliptical corners.
+- **Breaking**: `ChannelLayout` has a new variant, `Cmyk`, so an exhaustive
+  `match` on it needs an arm for it. `ColorModel` has one too. So does the
+  TIFF codec's `Photometric`, `Separated`.
+- `read_jpeg_header` calls a four-component JPEG whose Adobe marker has a
+  transform other than 0 and 2 YCCK, as libjpeg does, not CMYK.
+- PNG image data is inflated one scanline at a time into a buffer of exactly
+  its size (otf-compress 0.4's `decode_into`), so a zlib bomb stops at the
+  row being read; before, a 64 KiB read could expand to as much as the whole
+  image at once. Interlaced files no longer hold their compressed data and
+  filtered passes in memory as well as the image.
+- otf-compress 0.4. PNG and Deflate TIFF files are written with other bytes,
+  which decode to the same pixels. On `tsr bench:png`'s pictures the card and
+  the photo are up to 6% smaller; the translucent overlay is larger, by 1-4%
+  at levels 3-7, 14% at 9 and 17% at 1.
+
+### Fixed
+- Fuzzing: a long input's edits to a valid file are drawn from all of it. They
+  were read from its first bytes, which in a grown corpus are a format's
+  magic number, so nearly every WebP input made the same edit. The `inflate`
+  target also builds valid DEFLATE streams from its input.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added

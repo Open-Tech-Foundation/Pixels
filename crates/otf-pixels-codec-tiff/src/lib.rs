@@ -2,7 +2,7 @@
 //!
 //! Baseline TIFF 6.0: both byte orders, strip and tile layouts, none/LZW/
 //! Deflate/PackBits compression, greyscale/RGB/palette photometrics at 1, 8
-//! and 16 bits. Exotic tags are skipped rather than treated as errors, which
+//! and 16 bits, and CMYK at 8 and 16. Exotic tags are skipped rather than treated as errors, which
 //! SPEC §Formats requires and TIFF's extensibility makes essential.
 //!
 //! # Why TIFF is the streaming showcase

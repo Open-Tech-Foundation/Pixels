@@ -341,6 +341,17 @@ pub fn adobe_transform(payload: &[u8]) -> Option<AdobeTransform> {
     }
 }
 
+/// Whether an `APP14` payload says a four-component frame is YCCK rather
+/// than CMYK, or `None` if it is not Adobe's, or too short to say.
+///
+/// Transform 0 is CMYK and 2 is YCCK. Any other value means nothing for four
+/// components, and is taken for YCCK as libjpeg does.
+#[must_use]
+pub(crate) fn adobe_ycck(payload: &[u8]) -> Option<bool> {
+    let transform = payload.get(11).filter(|_| payload.starts_with(b"Adobe"))?;
+    Some(*transform != 0)
+}
+
 /// The identifier opening every ICC `APP2` segment (ICC.1 Annex B.4).
 pub const ICC_IDENTIFIER: &[u8; 12] = b"ICC_PROFILE\0";
 

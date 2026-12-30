@@ -153,8 +153,8 @@ pub use otf_pixels_core::{
     evaluate as evaluate_reference,
 };
 pub use otf_pixels_ops::{
-    Affine, AffineOptions, Blend, Composite, Conversion, ConvertFormat, Convolve, Crop,
-    EnsureAlpha, Extend, ExtendWith, ExtractChannel, Filter, Fit, Flatten, Flip, Flop, Gamma,
+    Affine, AffineOptions, Blend, CmykConversion, Composite, Conversion, ConvertFormat, Convolve,
+    Crop, EnsureAlpha, Extend, ExtendWith, ExtractChannel, Filter, Fit, Flatten, Flip, Flop, Gamma,
     GaussianBlur, Greyscale, Interpolator, Kernel, Linear, Modulate, Negate, Placement, Position,
     Quarter, Recomb, Resize, ResizeOptions, Rotate, RotateArbitrary, RotateOptions, Threshold,
     Tint, ToSrgb, Trim, Unconvertible,
@@ -171,8 +171,8 @@ pub use otf_pixels_codec_gif::{GifCodec, GifDecoder, GifEncoder};
 
 #[cfg(feature = "jpeg")]
 pub use otf_pixels_codec_jpeg::{
-    AdobeTransform, JpegCodec, JpegColour, JpegDecoder, JpegEncoder, JpegHeader, Scale,
-    Subsampling, read_header as read_jpeg_header,
+    AdobeTransform, InkInversion, JpegCodec, JpegColour, JpegDecoder, JpegEncoder, JpegHeader,
+    Scale, Subsampling, read_header as read_jpeg_header,
 };
 
 #[cfg(feature = "tiff")]
@@ -207,6 +207,13 @@ pub struct OpenOptions {
     /// the profile attached ([`Image::icc_profile`]) and written into the
     /// output, and [`Image::to_srgb`] converts later. A profile this cannot
     /// convert is kept either way.
+    ///
+    /// CMYK files (JPEG, TIFF) are converted on or off, as no op works on
+    /// inks: through their profile, or without one by a formula that assumes
+    /// what the inks look like. [`SourceMetadata::cmyk_conversion`] says
+    /// which. A CMYK profile that is damaged, or whose table is too large, counts
+    /// as none for that, and [`SourceMetadata::cmyk_profile_error`] says why.
+    /// Used or not, [`SourceMetadata::icc`] keeps it and no output does.
     pub to_srgb: bool,
     /// Process every frame of an animated GIF, WebP or JPEG XL rather than
     /// the first (sharp's `animated`, ADR-0020).
@@ -778,6 +785,13 @@ impl Image {
             decoder
         };
         let encoding = decoder.colour_encoding();
+        // Ink amounts are converted whatever the options say, as no op
+        // takes them.
+        let cmyk = if stored.pixel.layout() == ChannelLayout::Cmyk {
+            Some(ToSrgb::for_cmyk(icc.as_deref()))
+        } else {
+            None
+        };
         let mut source = SourceMetadata::new(
             format,
             stored,
@@ -790,7 +804,13 @@ impl Image {
             info,
         );
         source.colour_encoding = encoding;
-        source.colour_space = colour_space_of(icc.as_deref(), encoding.as_ref());
+        source.colour_space = if cmyk.is_some() {
+            ColourSpace::Cmyk
+        } else {
+            colour_space_of(icc.as_deref(), encoding.as_ref())
+        };
+        source.cmyk_conversion = cmyk.as_ref().map(|&(_, how, _)| how);
+        source.cmyk_profile_error = cmyk.as_ref().and_then(|(_, _, why)| why.clone());
         let mut image = Self::from_decoder(decoder, format).with_icc_profile(icc);
         image.encoding = encoding;
         if count > 1 {
@@ -819,7 +839,11 @@ impl Image {
         image.exif = exif.map(Arc::from);
         image.xmp = xmp;
         image.source = Some(Arc::new(source));
-        if options.to_srgb {
+        if let Some((op, ..)) = cmyk {
+            // Used or not, the profile describes inks, and these are sRGB
+            // now: no output may carry it. `source` keeps it.
+            image = image.apply(Arc::new(op)).with_icc_profile(None);
+        } else if options.to_srgb {
             image = image.to_srgb();
         }
         Ok(if options.auto_orient {
@@ -1661,13 +1685,29 @@ impl Image {
     /// drop the profile.
     ///
     /// [`Image::open`] already does this unless told not to
-    /// ([`OpenOptions::to_srgb`]). Matrix/TRC RGB and grey profiles convert,
-    /// relative colorimetric with out-of-gamut colours clipped, as lcms2
-    /// does; a profile that is sRGB in all but name is just dropped. Any
-    /// other profile (LUT-based, CMYK, one that does not match the pixels)
-    /// is kept, unconverted, so the output still carries it.
+    /// ([`OpenOptions::to_srgb`]). Matrix/TRC RGB and grey profiles convert
+    /// relative colorimetric, and ones with a perceptual lookup table
+    /// (`A2B0`) through that, as lcms2 does, with out-of-gamut colours
+    /// clipped; a profile that is sRGB in all but name is just dropped. Any
+    /// other profile (damaged, with a table over 4 194 304 values, or one
+    /// that does not match the pixels) is kept, unconverted, so the output
+    /// still carries it.
+    ///
+    /// CMYK pixels, which only a raw image or a decoder of your own can
+    /// still have here, always convert, as in [`ToSrgb::for_cmyk`]: by formula
+    /// without a usable profile. The profile is dropped either way, as the
+    /// pixels are sRGB.
+    ///
+    /// [`ToSrgb::for_cmyk`]: otf_pixels_ops::ToSrgb::for_cmyk
     #[must_use]
     pub fn to_srgb(self) -> Self {
+        if self
+            .descriptor()
+            .is_ok_and(|d| d.pixel.layout() == ChannelLayout::Cmyk)
+        {
+            let (op, ..) = ToSrgb::for_cmyk(self.icc.as_deref());
+            return self.apply(Arc::new(op)).with_icc_profile(None);
+        }
         let Some(profile) = self.icc.clone() else {
             return self.encoding_to_srgb();
         };
@@ -2076,11 +2116,17 @@ impl Image {
     /// sRGB. Opening converts to sRGB by default
     /// ([`OpenOptions::to_srgb`]), so this is [`ColourSpace::Srgb`] unless
     /// that was turned off or the source could not be converted (an HDR
-    /// curve, a LUT-based profile), when it names what the pixels hold, or
+    /// curve, a damaged profile), when it names what the pixels hold, or
     /// [`ColourSpace::Other`]. [`SourceMetadata::colour_space`] gives the
     /// file's, before conversion.
     #[must_use]
     pub fn colour_space(&self) -> ColourSpace {
+        if self
+            .descriptor()
+            .is_ok_and(|d| d.pixel.layout() == ChannelLayout::Cmyk)
+        {
+            return ColourSpace::Cmyk;
+        }
         colour_space_of(self.icc.as_deref(), self.encoding.as_ref())
     }
 
