@@ -7,6 +7,17 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- PNG: an image with alpha whose every pixel is opaque is written without the
+  alpha channel, as WebP and AVIF already were. The file then decodes as
+  `Rgb8`, not `Rgba8`; as `Rgb16`, not `Rgba16`; as `Gray8`, not `GrayA8`. The
+  pixels are the same (ADR-0026).
+- PNG: from level 4, the encoder chooses for each image between filtering its
+  rows as before and not at all, which suits text, icons and other flat
+  artwork. At level 9 it compresses both ways and keeps the smaller. With the
+  change above, TreeFrame's 21 golden images are 16% smaller in total at the
+  default level, and none is larger.
+- `PngEncoder` writes nothing to the sink until `finish`, as the header
+  depends on every pixel.
 - The READMEs state the supported processors: x86-64-v3, which includes AVX2,
   or 64-bit ARM.
 

@@ -66,8 +66,16 @@ fn emit_pngs_for_external_verification() {
     }
 
     // Sizes chosen to catch the classic off-by-ones: a single pixel, a single
-    // row, a single column, and a size that is not a multiple of anything.
-    let sizes = [(1_u32, 1_u32), (17, 1), (1, 17), (23, 19), (64, 64)];
+    // row, a single column, a size that is not a multiple of anything, and one
+    // tall enough for the filters to be chosen from a sample.
+    let sizes = [
+        (1_u32, 1_u32),
+        (17, 1),
+        (1, 17),
+        (23, 19),
+        (64, 64),
+        (40, 200),
+    ];
     let formats = [
         PixelFormat::Gray8,
         PixelFormat::Gray16,
@@ -80,9 +88,22 @@ fn emit_pngs_for_external_verification() {
 
     for &(width, height) in &sizes {
         for format in formats {
-            for level in [0_u8, 1, 6, 9] {
+            for (level, opaque) in [0_u8, 1, 6, 9]
+                .into_iter()
+                .flat_map(|level| [(level, false), (level, true)])
+            {
                 let descriptor = ImageDescriptor::new(width, height, format).unwrap();
-                let raster = pattern(&descriptor);
+                let mut raster = pattern(&descriptor);
+                if opaque {
+                    if !format.layout().has_alpha() {
+                        continue;
+                    }
+                    let alpha = descriptor.pixel.sample_kind().size();
+                    for pixel in raster.chunks_exact_mut(format.bytes_per_pixel()) {
+                        let at = pixel.len() - alpha;
+                        pixel[at..].fill(255);
+                    }
+                }
                 let mut encoder = PngEncoder::with_level(Level::new(level).unwrap());
                 let mut png: Vec<u8> = Vec::new();
                 encoder.write_header(&descriptor, &mut png).unwrap();
@@ -91,7 +112,10 @@ fn emit_pngs_for_external_verification() {
                 }
                 encoder.finish(&mut png).unwrap();
 
-                let name = format!("{dir}/{format}_{width}x{height}_l{level}");
+                let name = format!(
+                    "{dir}/{format}_{width}x{height}_l{level}{}",
+                    if opaque { "_opaque" } else { "" }
+                );
                 std::fs::write(format!("{name}.png"), &png).unwrap();
                 std::fs::write(format!("{name}.rgba"), to_rgba8(&descriptor, &raster)).unwrap();
             }

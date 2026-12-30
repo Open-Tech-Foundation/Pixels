@@ -121,7 +121,7 @@ others can hide AVX2.
 
 | Format | Decode | Encode |
 | --- | --- | --- |
-| **PNG** | All bit depths, palettes, transparency, interlaced | 8/16-bit, every filter |
+| **PNG** | All bit depths, palettes, transparency, interlaced | 8/16-bit, every filter; opaque images without alpha |
 | **JPEG** | Baseline and progressive, scaled (1/2, 1/4, 1/8); CMYK and YCCK, converted to sRGB | Baseline or progressive (per-scan optimized tables), chroma subsampling |
 | **WebP** | Lossy, lossless, alpha; every frame of animations, as libwebp composites them | Lossy (default) or lossless; animations |
 | **AVIF** | Still images, 8/10/12-bit | Lossy, 8-bit |

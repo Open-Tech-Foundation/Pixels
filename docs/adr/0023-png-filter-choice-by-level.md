@@ -1,6 +1,7 @@
 # ADR-0023: PNG filters are tried on sampled rows at fast levels
 
-Status: Accepted · 2026-12-29
+Status: Accepted · 2026-12-29. From level 4, ADR-0026 also considers writing
+no filters.
 
 ## Context
 

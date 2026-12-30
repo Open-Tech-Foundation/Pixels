@@ -47,7 +47,7 @@ encoder.finish(&mut out)?;
 | Area | Support |
 | --- | --- |
 | Decode | All colour types, 1–16-bit, palettes, `tRNS`, Adam7 interlace |
-| Encode | 8/16-bit grey, RGB and RGBA; adaptive filters; levels via `with_level` |
+| Encode | 8/16-bit grey, RGB and RGBA; opaque images without alpha; filters adapted to the image; levels via `with_level` |
 | Checked against | libpng: PngSuite decodes match, and libpng reads back every file written |
 
 ## API
