@@ -8,7 +8,7 @@
 //! blocks, and the header and the filters depend on every pixel (ADR-0026).
 //! That is ADR-0005's stated allowance for codecs that cannot work
 //! incrementally. Alpha is dropped and rows are filtered in place, so there is
-//! one copy of the image, and briefly a quarter more for the sample below.
+//! one copy of the image, and briefly the sample below.
 //!
 //! # What is written
 //!
@@ -18,8 +18,8 @@
 //! form.
 //!
 //! From level 4, flat artwork is written unfiltered where that is smaller,
-//! judged from a sample of the rows; at level 9, any image, judged from all of
-//! them.
+//! judged from a sample of the rows. An image of few rows, and any at level 9,
+//! is compressed both ways and the smaller kept.
 //!
 //! Asked for a palette (sharp's `palette`), the encoder instead quantizes to
 //! at most 256 colours with the median cut GIF uses, and writes colour type
@@ -147,11 +147,14 @@ impl Trials {
 }
 
 /// The rows that are compressed both ways to choose between filters and none:
-/// bands of [`BAND`] rows, one in every [`BAND_EVERY`] and in its middle
-/// (ADR-0026).
-const BAND: usize = 48;
+/// bands of [`BAND`] rows, one in every [`BAND_EVERY`] and in its middle, or
+/// the image's if that is shorter (ADR-0026).
+const BAND: usize = 64;
 /// See [`BAND`].
-const BAND_EVERY: usize = 192;
+const BAND_EVERY: usize = 512;
+/// An image of no more rows than this is not sampled but compressed whole,
+/// both ways: a sample of so few can be wrong, and all of them take little.
+const WHOLE_ROWS: usize = 256;
 
 /// How an image's rows are chosen to be filtered or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +209,10 @@ struct Lines {
 }
 
 impl Lines {
+    const fn rows(&self) -> usize {
+        self.data.len() / self.len
+    }
+
     /// Drop the alpha channel, the last of a pixel's `channels`.
     fn drop_alpha(&mut self, channels: usize) {
         let kept = self.stride - self.stride / channels;
@@ -268,7 +275,7 @@ impl Lines {
             6 => self.repeats::<6>(),
             _ => self.repeats::<8>(),
         };
-        count * 2 >= self.data.len() / self.len * ((self.len - 1) / self.stride)
+        count * 2 >= self.rows() * ((self.len - 1) / self.stride)
     }
 
     /// How many pixels of `N` bytes repeat a neighbour, leaving out the first
@@ -294,10 +301,10 @@ impl Lines {
         let mut unfiltered = Vec::new();
         let mut filtered = Vec::new();
         let lines = || self.data.chunks_exact(self.len);
+        let start = (BAND_EVERY.min(self.rows()).max(BAND) - BAND) / 2;
         let above = std::iter::once(&blank[..])
             .chain(lines().map(|line| line.get(1..).unwrap_or_default()));
         for (y, (line, previous)) in lines().zip(above).enumerate() {
-            let start = (BAND_EVERY - BAND) / 2;
             if !(start..start + BAND).contains(&(y % BAND_EVERY)) {
                 continue;
             }
@@ -319,9 +326,8 @@ impl Lines {
     fn compress(mut self, level: Level) -> Result<Vec<u8>> {
         let deflate = |data: &[u8]| zlib_compress(data, level).map_err(crate::compress_error);
         let choice = match Choice::at(level) {
+            Choice::Sample if self.rows() <= WHOLE_ROWS => Choice::Whole,
             Choice::Sample if !self.is_flat() => Choice::Filtered,
-            // Too few rows to sample: all of them take no longer.
-            Choice::Sample if self.data.len() / self.len <= 2 * BAND => Choice::Whole,
             choice => choice,
         };
         let unfiltered = match choice {
@@ -968,7 +974,7 @@ mod tests {
     fn an_opaque_image_is_written_without_alpha_at_every_level() {
         for (format, bare, colour) in ALPHA {
             // One pixel, one column, one row, few rows and enough to sample.
-            for (width, height) in [(1, 1), (1, 9), (9, 1), (23, 17), (31, 200)] {
+            for (width, height) in [(1, 1), (1, 9), (9, 1), (23, 17), (31, 300)] {
                 let desc = ImageDescriptor::new(width, height, format).unwrap();
                 let raster = with_alpha(format, sample(&desc), 255);
                 let kept = format.bytes_per_pixel() - format.sample_kind().size();
@@ -995,7 +1001,7 @@ mod tests {
     #[test]
     fn alpha_is_kept_if_any_pixel_is_not_opaque() {
         for (format, ..) in ALPHA {
-            for (width, height) in [(1, 1), (23, 17), (31, 200)] {
+            for (width, height) in [(1, 1), (23, 17), (31, 300)] {
                 let desc = ImageDescriptor::new(width, height, format).unwrap();
                 let opaque = with_alpha(format, sample(&desc), 255);
                 let mut rasters = vec![with_alpha(format, sample(&desc), 0)];
@@ -1055,8 +1061,8 @@ mod tests {
 
     #[test]
     fn artwork_is_not_filtered_from_level_4_where_that_is_smaller() {
-        // Sampled, and with too few rows for that.
-        for height in [300_usize, 60] {
+        // More than one band, one, the fewest rows sampled, and too few.
+        for height in [800_usize, 300, 257, 256, 60] {
             let desc = ImageDescriptor::new(240, height as u32, PixelFormat::Rgb8).unwrap();
             for (picture, bare) in [(artwork(240, height), true), (slope(240, height), false)] {
                 for level in 1..=9 {
@@ -1067,6 +1073,43 @@ mod tests {
                     assert_eq!(none, bare && level.get() >= 4, "level {}", level.get());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_image_of_few_rows_is_never_larger_than_with_filters() {
+        // Artwork where a sample would be, in a slope that needs filters: a
+        // 256-row icon came out 17% larger for being judged by its middle.
+        let mut picture = slope(240, 256);
+        let middle = 96 * 720..160 * 720;
+        picture[middle.clone()].copy_from_slice(&artwork(240, 256)[middle]);
+        let lines = |picture: &[u8]| Lines {
+            data: (picture.chunks(720))
+                .flat_map(|row| [&[0], row].concat())
+                .collect(),
+            len: 721,
+            stride: 3,
+        };
+        for level in 4..=9 {
+            let level = Level::new(level).unwrap();
+            assert!(
+                lines(&picture).sample_is_smaller_unfiltered(level).unwrap(),
+                "a sample is misled at level {}",
+                level.get()
+            );
+            for picture in [&picture, &slope(240, 256), &artwork(240, 256)] {
+                let unfiltered = zlib_compress(&lines(picture).data, level).unwrap();
+                let mut filtered = lines(picture);
+                filtered.filter(Trials::Every);
+                let filtered = zlib_compress(&filtered.data, level).unwrap();
+                let written = lines(picture).compress(level).unwrap();
+                assert_eq!(written.len(), unfiltered.len().min(filtered.len()));
+            }
+            let mut filtered = lines(&picture);
+            filtered.filter(Trials::Every);
+            let filtered = zlib_compress(&filtered.data, level).unwrap();
+            let unfiltered = zlib_compress(&lines(&picture).data, level).unwrap();
+            assert!(filtered.len() < unfiltered.len(), "and it matters");
         }
     }
 

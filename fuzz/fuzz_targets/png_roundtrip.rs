@@ -39,8 +39,9 @@ fuzz_target!(|data: &[u8]| {
     // Every level: they differ in which rows try every filter (ADR-0023).
     let level = Level::new(f / FORMATS.len() as u8 % 10).expect("0..=9");
     let width = u32::from(w) % 64 + 1;
-    // Over 96 rows, the filters are chosen from a sample (ADR-0026).
-    let height = u32::from(h) + 1;
+    // Over 256 rows, the filters are chosen from a sample (ADR-0026). The
+    // width leaves two bits of its byte.
+    let height = u32::from(h) + 1 + u32::from(w) / 64 * 64;
 
     let Ok(descriptor) = ImageDescriptor::new(width, height, format) else {
         return record(false);

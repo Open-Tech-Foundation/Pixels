@@ -74,7 +74,7 @@ fn emit_pngs_for_external_verification() {
         (1, 17),
         (23, 19),
         (64, 64),
-        (40, 200),
+        (40, 300),
     ];
     let formats = [
         PixelFormat::Gray8,
