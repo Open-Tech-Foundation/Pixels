@@ -15,7 +15,8 @@ versioning: [SemVer](https://semver.org/).
   rows as before and not at all, which suits text, icons and other flat
   artwork. At level 9 it compresses both ways and keeps the smaller. With the
   change above, TreeFrame's 21 golden images are 16% smaller in total at the
-  default level, and none is larger.
+  default level, and none is larger. They take 17% more time there, 22% more
+  at level 9 and 14% less at level 3 (ADR-0026).
 - `PngEncoder` writes nothing to the sink until `finish`, as the header
   depends on every pixel.
 - **Breaking** for the `draw` feature: moved to 2D-Engine 0.9
