@@ -77,14 +77,14 @@ checksum = "b30e24eadf8e9f33c6dfcb34ae77ea1e7581cf4926b737c26c7c1c9c9bcd8baf"
 
 [[package]]
 name = "otf-pixels-codec-avif"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-gif"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-compress",
  "otf-pixels-core",
@@ -93,21 +93,21 @@ dependencies = [
 
 [[package]]
 name = "otf-pixels-codec-jpeg"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-jxl"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-codec-png"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-compress",
  "otf-pixels-core",
@@ -116,14 +116,14 @@ dependencies = [
 
 [[package]]
 name = "otf-pixels-codec-webp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-pixels-core",
 ]
 
 [[package]]
 name = "otf-pixels-core"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "otf-pixels-fuzz"
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "otf-pixels-ops"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "otf-pixels-core",
 ]

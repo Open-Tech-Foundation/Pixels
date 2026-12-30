@@ -47,7 +47,7 @@ encoder.finish(&mut out)?;
 | Area | Support |
 | --- | --- |
 | Decode | All colour types, 1–16-bit, palettes, `tRNS`, Adam7 interlace |
-| Encode | 8/16-bit grey, RGB and RGBA; adaptive filters; levels via `with_level` |
+| Encode | 8/16-bit grey, RGB and RGBA; opaque images without alpha; filters adapted to the image; levels via `with_level` |
 | Checked against | libpng: PngSuite decodes match, and libpng reads back every file written |
 
 ## API
@@ -58,6 +58,11 @@ encoder.finish(&mut out)?;
 | `PngEncoder` | Encoder; `new`, `with_level`, `from_options` |
 | `PngCodec`, `probe` | Signature detection |
 | `Header`, `ColorType`, `Filter` | The format's own types |
+
+## Supported processors
+
+x86-64-v3 (with AVX2: Intel Core from 2013, AMD from 2015) or 64-bit ARM. Older
+processors are not supported.
 
 ## Part of Pixels
 

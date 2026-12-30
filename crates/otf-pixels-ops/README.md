@@ -51,6 +51,11 @@ fn thumbnail(image: &Image) -> Result<Image> {
 | `ConvertFormat` | Change pixel format (bit depth, channels) |
 | `ToSrgb`, `Conversion`, `CmykConversion` | ICC profile to sRGB, matrix or table; CMYK to sRGB |
 
+## Supported processors
+
+x86-64-v3 (with AVX2: Intel Core from 2013, AMD from 2015) or 64-bit ARM. Older
+processors are not supported.
+
 ## Part of Pixels
 
 | Crate | Role |

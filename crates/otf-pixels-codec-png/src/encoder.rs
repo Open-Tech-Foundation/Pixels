@@ -2,18 +2,24 @@
 //!
 //! # Memory
 //!
-//! Encoding is **internally buffered**: DEFLATE needs the whole scanline
-//! stream before it can emit its Huffman-coded blocks, so filtered rows
-//! accumulate until [`Encoder::finish`]. That is ADR-0005's stated allowance
-//! for codecs that cannot work incrementally, and it is symmetric with the
-//! decoder — see the module docs there for why an incremental inflate and
-//! deflate are deferred rather than absent.
+//! Encoding is **internally buffered**: rows accumulate until
+//! [`Encoder::finish`], which writes the whole file, header included. DEFLATE
+//! needs the whole scanline stream before it can emit its Huffman-coded
+//! blocks, and the header and the filters depend on every pixel (ADR-0026).
+//! That is ADR-0005's stated allowance for codecs that cannot work
+//! incrementally. Alpha is dropped and rows are filtered in place, so there is
+//! one copy of the image, and briefly the sample below.
 //!
 //! # What is written
 //!
 //! Non-interlaced PNG: `IHDR`, one `IDAT`, `IEND`, in the image's own colour
-//! type. Adam7 would cost bytes rather than save them, and every decoder must
-//! accept the plain form.
+//! type, or without the alpha channel if every pixel is opaque. Adam7 would
+//! cost bytes rather than save them, and every decoder must accept the plain
+//! form.
+//!
+//! From level 4, flat artwork is written unfiltered where that is smaller,
+//! judged from a sample of the rows. One of few rows, and any image at level 9,
+//! is compressed both ways and the smaller kept.
 //!
 //! Asked for a palette (sharp's `palette`), the encoder instead quantizes to
 //! at most 256 colours with the median cut GIF uses, and writes colour type
@@ -57,6 +63,16 @@ type Ancillary<'a> = (
     Option<&'a [u8]>,
     Option<Density>,
 );
+
+fn write_ihdr(out: &mut Vec<u8>, desc: &ImageDescriptor, bit_depth: u8, color_type: ColorType) {
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&desc.width.to_be_bytes());
+    ihdr.extend_from_slice(&desc.height.to_be_bytes());
+    // Compression 0 (DEFLATE), filter 0 (adaptive), interlace 0 (none): the
+    // only values the specification defines, but for Adam7.
+    ihdr.extend_from_slice(&[bit_depth, color_type.to_byte(), 0, 0, 0]);
+    write_chunk(out, b"IHDR", &ihdr);
+}
 
 /// The ancillary chunks that go before the image data: `iCCP`, `pHYs`,
 /// `eXIf` and the XMP `iTXt`.
@@ -117,7 +133,7 @@ enum Trials {
 }
 
 /// How far apart the rows are that [`Trials::Sampled`] tries.
-const SAMPLED_ROWS: u32 = 4;
+const SAMPLED_ROWS: usize = 4;
 
 impl Trials {
     /// Stored data is as long whatever the filter, so level 0 has none.
@@ -126,6 +142,37 @@ impl Trials {
             0 => Self::Never,
             1..=3 => Self::Sampled,
             _ => Self::Every,
+        }
+    }
+}
+
+/// The rows that are compressed both ways to choose between filters and none:
+/// bands of [`BAND`] rows, one in every [`BAND_EVERY`] and in its middle, or
+/// the image's if that is shorter (ADR-0026).
+const BAND: usize = 64;
+/// See [`BAND`].
+const BAND_EVERY: usize = 512;
+/// A flat image of no more rows than this is not sampled but compressed whole,
+/// both ways: a sample of so few can be wrong, and all of them take little.
+const WHOLE_ROWS: usize = 256;
+
+/// How an image's rows are chosen to be filtered or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    /// Always filtered, by [`Trials`].
+    Filtered,
+    /// By a sample of the rows, if the image is flat enough to be in doubt.
+    Sample,
+    /// By compressing all of it both ways.
+    Whole,
+}
+
+impl Choice {
+    const fn at(level: Level) -> Self {
+        match level.get() {
+            0..=3 => Self::Filtered,
+            4..=8 => Self::Sample,
+            _ => Self::Whole,
         }
     }
 }
@@ -151,26 +198,205 @@ fn least_filter(row: &[u8], previous: &[u8], stride: usize) -> Filter {
         .map_or(Filter::None, |(filter, _)| filter)
 }
 
+/// The scanlines of an image, each with a byte in front for its filter.
+#[derive(Debug)]
+struct Lines {
+    data: Vec<u8>,
+    /// Bytes of a line, the filter's included.
+    len: usize,
+    /// Bytes per pixel: the filters' left-neighbour offset.
+    stride: usize,
+}
+
+impl Lines {
+    const fn rows(&self) -> usize {
+        self.data.len() / self.len
+    }
+
+    /// Drop the alpha channel, the last of a pixel's `channels`.
+    fn drop_alpha(&mut self, channels: usize) {
+        let kept = self.stride - self.stride / channels;
+        let len = 1 + (self.len - 1) / self.stride * kept;
+        let mut line = vec![0; len];
+        let mut end = 0;
+        for start in (0..self.data.len()).step_by(self.len) {
+            let from = self.data.get(start + 1..start + self.len);
+            let to = line.get_mut(1..);
+            if let (Some(from), Some(to)) = (from, to) {
+                match self.stride {
+                    2 => copy_leading::<2, 1>(from, to),
+                    4 => copy_leading::<4, 3>(from, to),
+                    _ => copy_leading::<8, 6>(from, to),
+                }
+            }
+            // Never past what has been read, as a line only gets shorter.
+            if let Some(to) = self.data.get_mut(end..end + len) {
+                to.copy_from_slice(&line);
+            }
+            end += len;
+        }
+        self.data.truncate(end);
+        self.len = len;
+        self.stride = kept;
+    }
+
+    /// Filter every row in place.
+    fn filter(&mut self, trials: Trials) {
+        if trials == Trials::Never {
+            return;
+        }
+        let mut previous = vec![0; self.len - 1];
+        let mut current = previous.clone();
+        let mut out = Vec::with_capacity(self.len);
+        let mut filter = Filter::None;
+        for (y, line) in self.data.chunks_exact_mut(self.len).enumerate() {
+            let [_, row @ ..] = &*line else { return };
+            current.copy_from_slice(row);
+            if trials == Trials::Every || y == 0 || y % SAMPLED_ROWS == 1 {
+                filter = least_filter(&current, &previous, self.stride);
+            }
+            out.clear();
+            out.push(filter.to_byte());
+            apply_filter(filter, &current, &previous, self.stride, &mut out);
+            line.copy_from_slice(&out);
+            std::mem::swap(&mut previous, &mut current);
+        }
+    }
+
+    /// Whether at least half the pixels are the same as the one to the left
+    /// or above. Filters are always worth it on the others: photographs,
+    /// noise.
+    fn is_flat(&self) -> bool {
+        let count = match self.stride {
+            1 => self.repeats::<1>(),
+            2 => self.repeats::<2>(),
+            3 => self.repeats::<3>(),
+            4 => self.repeats::<4>(),
+            6 => self.repeats::<6>(),
+            _ => self.repeats::<8>(),
+        };
+        count * 2 >= self.rows() * ((self.len - 1) / self.stride)
+    }
+
+    /// How many pixels of `N` bytes repeat a neighbour, leaving out the first
+    /// row and column.
+    fn repeats<const N: usize>(&self) -> usize {
+        let lines = self.data.chunks_exact(self.len);
+        let pairs = lines.clone().zip(lines.skip(1));
+        pairs
+            .map(|(above, line)| {
+                let above = above.get(1..).unwrap_or_default().as_chunks::<N>().0;
+                let row = line.get(1..).unwrap_or_default().as_chunks::<N>().0;
+                let left = row.iter().zip(row.iter().skip(1));
+                left.zip(above.iter().skip(1))
+                    .filter(|&((left, pixel), above)| (pixel == left) | (pixel == above))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// Whether the sampled rows come out over 5% smaller unfiltered.
+    fn sample_is_smaller_unfiltered(
+        &self,
+        mut deflate: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<bool> {
+        let blank = vec![0; self.len - 1];
+        let mut unfiltered = Vec::new();
+        let mut filtered = Vec::new();
+        let lines = || self.data.chunks_exact(self.len);
+        let start = (BAND_EVERY.min(self.rows()).max(BAND) - BAND) / 2;
+        let above = std::iter::once(&blank[..])
+            .chain(lines().map(|line| line.get(1..).unwrap_or_default()));
+        for (y, (line, previous)) in lines().zip(above).enumerate() {
+            if !(start..start + BAND).contains(&(y % BAND_EVERY)) {
+                continue;
+            }
+            unfiltered.extend_from_slice(line);
+            let row = line.get(1..).unwrap_or_default();
+            let filter = least_filter(row, previous, self.stride);
+            filtered.push(filter.to_byte());
+            apply_filter(filter, row, previous, self.stride, &mut filtered);
+        }
+        let unfiltered = deflate(&unfiltered)?.len();
+        let filtered = deflate(&filtered)?.len();
+        Ok(unfiltered * 20 < filtered * 19)
+    }
+
+    /// The rows filtered as `level` has them, or not at all, compressed.
+    fn compress(self, level: Level) -> Result<Vec<u8>> {
+        self.compress_by(level, |data| {
+            zlib_compress(data, level).map_err(crate::compress_error)
+        })
+    }
+
+    /// [`Lines::compress`] with `deflate` to compress at `level`.
+    fn compress_by(
+        mut self,
+        level: Level,
+        mut deflate: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let choice = match Choice::at(level) {
+            Choice::Sample if !self.is_flat() => Choice::Filtered,
+            Choice::Sample if self.rows() <= WHOLE_ROWS => Choice::Whole,
+            choice => choice,
+        };
+        let unfiltered = match choice {
+            Choice::Filtered => None,
+            Choice::Sample => {
+                if self.sample_is_smaller_unfiltered(&mut deflate)? {
+                    return deflate(&self.data);
+                }
+                None
+            }
+            Choice::Whole => Some(deflate(&self.data)?),
+        };
+        self.filter(Trials::at(level));
+        let filtered = deflate(&self.data)?;
+        Ok(match unfiltered {
+            Some(unfiltered) if unfiltered.len() < filtered.len() => unfiltered,
+            _ => filtered,
+        })
+    }
+}
+
+/// Copy the first `TO` bytes of every `FROM`.
+fn copy_leading<const FROM: usize, const TO: usize>(from: &[u8], to: &mut [u8]) {
+    let pixels = from.as_chunks::<FROM>().0;
+    for (from, to) in pixels.iter().zip(to.as_chunks_mut::<TO>().0) {
+        for (to, from) in to.iter_mut().zip(from) {
+            *to = *from;
+        }
+    }
+}
+
+/// Whether every alpha in `row` is full, for a format that has alpha.
+fn is_opaque(row: &[u8], format: PixelFormat) -> bool {
+    // A full alpha is all ones, whatever its width and byte order.
+    let all = match format {
+        PixelFormat::GrayA8 => (row.as_chunks().0.iter()).fold(255, |all, &[_, a]| all & a),
+        PixelFormat::Rgba8 => (row.as_chunks().0.iter()).fold(255, |all, &[_, _, _, a]| all & a),
+        PixelFormat::Rgba16 => {
+            (row.as_chunks().0.iter()).fold(255, |all, &[_, _, _, _, _, _, a, b]| all & a & b)
+        }
+        _ => 0,
+    };
+    all == 255
+}
+
 /// Everything fixed once the descriptor is known.
 #[derive(Debug)]
 struct State {
     descriptor: ImageDescriptor,
+    color_type: ColorType,
     bit_depth: u8,
-    /// Bytes per pixel, rounded up — the filter's left-neighbour offset.
-    stride: usize,
-    /// Filtered scanlines, each prefixed by its filter byte.
-    filtered: Vec<u8>,
-    /// The previous *unfiltered* row, which filters predict from.
-    previous: Vec<u8>,
-    /// Reusable big-endian staging buffer; empty unless `bit_depth` is 16.
-    swapped: Vec<u8>,
+    /// The rows as PNG has them, not filtered yet, each after a zero byte.
+    lines: Vec<u8>,
+    /// Whether there is alpha, and all of it so far is full.
+    opaque: bool,
     /// For palette output, the image as 8-bit RGB or RGBA, gathered until
     /// `finish` because the palette depends on every pixel.
     true_colour: Option<Vec<u8>>,
     rows_written: u32,
-    trials: Trials,
-    /// The filter the last row took.
-    filter: Filter,
 }
 
 impl PngEncoder {
@@ -269,36 +495,11 @@ impl Default for PngEncoder {
     }
 }
 
-impl State {
-    /// Choose a filter for `row` and append it, filter byte first.
-    fn append_filtered(&mut self, row: &[u8]) {
-        let tried = match self.trials {
-            Trials::Never => false,
-            Trials::Sampled => self.rows_written == 0 || self.rows_written % SAMPLED_ROWS == 1,
-            Trials::Every => true,
-        };
-        if tried {
-            self.filter = least_filter(row, &self.previous, self.stride);
-        }
-        self.filtered.push(self.filter.to_byte());
-        apply_filter(
-            self.filter,
-            row,
-            &self.previous,
-            self.stride,
-            &mut self.filtered,
-        );
-        self.previous.clear();
-        self.previous.extend_from_slice(row);
-    }
-}
-
-/// Rewrite native-endian 16-bit samples as the big-endian ones PNG stores.
+/// Append native-endian 16-bit samples as the big-endian ones PNG stores.
 ///
 /// On a big-endian host this is a copy; the swap is expressed in terms of
 /// `to_be_bytes` rather than a `cfg`, so there is one code path to be wrong.
 fn to_big_endian_16(row: &[u8], out: &mut Vec<u8>) {
-    out.clear();
     for pair in row.chunks_exact(2) {
         let value = u16::from_ne_bytes([
             pair.first().copied().unwrap_or(0),
@@ -392,11 +593,7 @@ fn encode_palette(
     }
 
     let mut out = SIGNATURE.to_vec();
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&descriptor.width.to_be_bytes());
-    ihdr.extend_from_slice(&descriptor.height.to_be_bytes());
-    ihdr.extend_from_slice(&[bit_depth, ColorType::Palette.to_byte(), 0, 0, 0]);
-    write_chunk(&mut out, b"IHDR", &ihdr);
+    write_ihdr(&mut out, descriptor, bit_depth, ColorType::Palette);
     let (icc, exif, xmp, density) = metadata;
     write_metadata(&mut out, level, icc, exif, xmp, density)?;
     let plte: Vec<u8> = entries.iter().flat_map(|e| [e[0], e[1], e[2]]).collect();
@@ -458,7 +655,7 @@ impl Encoder for PngEncoder {
         Ok(())
     }
 
-    fn write_header(&mut self, desc: &ImageDescriptor, sink: &mut dyn Sink) -> Result<()> {
+    fn write_header(&mut self, desc: &ImageDescriptor, _sink: &mut dyn Sink) -> Result<()> {
         if self.state.is_some() {
             return Err(PixelsError::invalid_argument(
                 "descriptor",
@@ -476,66 +673,26 @@ impl Encoder for PngEncoder {
         }
         let (color_type, bit_depth) = Self::png_type_of(desc.pixel)?;
 
-        if self.palette.is_some() {
-            // Nothing can be written yet: the header's bit depth depends on
-            // how many colours the palette ends up with.
-            let channels = if desc.pixel.layout().has_alpha() {
-                4
-            } else {
-                3
-            };
-            self.state = Some(State {
-                descriptor: *desc,
-                bit_depth: 8,
-                stride: 1,
-                filtered: Vec::new(),
-                previous: Vec::new(),
-                swapped: Vec::new(),
-                true_colour: Some(Vec::with_capacity(
-                    desc.width as usize * desc.height as usize * channels,
-                )),
-                rows_written: 0,
-                trials: Trials::at(self.level),
-                filter: Filter::None,
-            });
-            return Ok(());
-        }
-
-        sink.write_all(&SIGNATURE)?;
-        let mut ihdr = Vec::with_capacity(13);
-        ihdr.extend_from_slice(&desc.width.to_be_bytes());
-        ihdr.extend_from_slice(&desc.height.to_be_bytes());
-        ihdr.push(bit_depth);
-        ihdr.push(color_type.to_byte());
-        // Compression 0 (DEFLATE), filter 0 (adaptive), interlace 0 (none) —
-        // the only values the specification defines.
-        ihdr.extend_from_slice(&[0, 0, 0]);
-        let mut chunk = Vec::new();
-        write_chunk(&mut chunk, b"IHDR", &ihdr);
-        write_metadata(
-            &mut chunk,
-            self.level,
-            self.icc.as_deref(),
-            self.exif.as_deref(),
-            self.xmp.as_deref(),
-            self.density,
-        )?;
-        sink.write_all(&chunk)?;
-
-        let row_bytes = desc.row_bytes();
-        let stride = (color_type.channels() * bit_depth as usize).div_ceil(8);
+        // Nothing is written yet: the colour type depends on every alpha, and
+        // a palette's bit depth on how many colours it ends up with.
+        let pixels = desc.width as usize * desc.height as usize;
+        let palette = self.palette.is_some();
         self.state = Some(State {
             descriptor: *desc,
+            color_type,
             bit_depth,
-            stride,
             // Each row costs its bytes plus one filter byte.
-            filtered: Vec::with_capacity((row_bytes + 1) * desc.height as usize),
-            previous: vec![0_u8; row_bytes],
-            swapped: Vec::new(),
-            true_colour: None,
+            lines: Vec::with_capacity(if palette {
+                0
+            } else {
+                (desc.row_bytes() + 1) * desc.height as usize
+            }),
+            opaque: desc.pixel.layout().has_alpha(),
+            true_colour: palette.then(|| {
+                let alpha = usize::from(desc.pixel.layout().has_alpha());
+                Vec::with_capacity(pixels * (3 + alpha))
+            }),
             rows_written: 0,
-            trials: Trials::at(self.level),
-            filter: Filter::None,
         });
         Ok(())
     }
@@ -563,13 +720,14 @@ impl Encoder for PngEncoder {
 
         if let Some(pixels) = state.true_colour.as_mut() {
             append_8_bit(row, state.descriptor.pixel, pixels);
-        } else if state.bit_depth == 16 {
-            let mut swapped = std::mem::take(&mut state.swapped);
-            to_big_endian_16(row, &mut swapped);
-            state.append_filtered(&swapped);
-            state.swapped = swapped;
         } else {
-            state.append_filtered(row);
+            state.opaque = state.opaque && is_opaque(row, state.descriptor.pixel);
+            state.lines.push(Filter::None.to_byte());
+            if state.bit_depth == 16 {
+                to_big_endian_16(row, &mut state.lines);
+            } else {
+                state.lines.extend_from_slice(row);
+            }
         }
         state.rows_written += 1;
         Ok(())
@@ -610,20 +768,36 @@ impl Encoder for PngEncoder {
             return sink.flush();
         }
 
-        let compressed =
-            zlib_compress(&state.filtered, self.level).map_err(crate::compress_error)?;
-        let mut chunk = Vec::with_capacity(compressed.len() + 12);
-        write_chunk(&mut chunk, b"IDAT", &compressed);
-        write_chunk(&mut chunk, b"IEND", &[]);
-        sink.write_all(&chunk)?;
-        sink.flush()?;
+        // Taken, so that a caller that keeps the encoder around to inspect it
+        // does not keep the image too.
+        let mut lines = Lines {
+            data: std::mem::take(&mut state.lines),
+            len: state.descriptor.row_bytes() + 1,
+            stride: state.descriptor.pixel.bytes_per_pixel(),
+        };
+        let mut color_type = state.color_type;
+        if state.opaque {
+            lines.drop_alpha(color_type.channels());
+            color_type = match color_type {
+                ColorType::GrayscaleAlpha => ColorType::Grayscale,
+                _ => ColorType::Rgb,
+            };
+        }
 
-        // Release the raster now rather than at drop; a caller that keeps the
-        // encoder around to inspect it should not keep the image too.
-        state.filtered = Vec::new();
-        state.previous = Vec::new();
-        state.swapped = Vec::new();
-        Ok(())
+        let mut out = SIGNATURE.to_vec();
+        write_ihdr(&mut out, &state.descriptor, state.bit_depth, color_type);
+        write_metadata(
+            &mut out,
+            self.level,
+            self.icc.as_deref(),
+            self.exif.as_deref(),
+            self.xmp.as_deref(),
+            self.density,
+        )?;
+        write_chunk(&mut out, b"IDAT", &lines.compress(self.level)?);
+        write_chunk(&mut out, b"IEND", &[]);
+        sink.write_all(&out)?;
+        sink.flush()
     }
 }
 
@@ -787,6 +961,273 @@ mod tests {
             };
             assert_eq!(row_filters(&png, 192), expected, "level {level}");
         }
+    }
+
+    /// `raster` with every alpha, of whole samples, set to `alpha`.
+    fn with_alpha(format: PixelFormat, mut raster: Vec<u8>, alpha: u8) -> Vec<u8> {
+        let bytes = format.sample_kind().size();
+        for pixel in raster.chunks_exact_mut(format.bytes_per_pixel()) {
+            let at = pixel.len() - bytes;
+            pixel[at..].fill(alpha);
+        }
+        raster
+    }
+
+    /// The formats with alpha, what each is without it, and its colour type.
+    const ALPHA: [(PixelFormat, PixelFormat, u8); 3] = [
+        (PixelFormat::GrayA8, PixelFormat::Gray8, 0),
+        (PixelFormat::Rgba8, PixelFormat::Rgb8, 2),
+        (PixelFormat::Rgba16, PixelFormat::Rgb16, 2),
+    ];
+
+    #[test]
+    fn an_opaque_image_is_written_without_alpha_at_every_level() {
+        for (format, bare, colour) in ALPHA {
+            // One pixel, one column, one row, few rows and enough to sample.
+            for (width, height) in [(1, 1), (1, 9), (9, 1), (23, 17), (31, 300)] {
+                let desc = ImageDescriptor::new(width, height, format).unwrap();
+                let raster = with_alpha(format, sample(&desc), 255);
+                let kept = format.bytes_per_pixel() - format.sample_kind().size();
+                let expected: Vec<u8> = raster
+                    .chunks_exact(format.bytes_per_pixel())
+                    .flat_map(|pixel| pixel[..kept].to_vec())
+                    .collect();
+                for level in 0..=9 {
+                    let level = Level::new(level).unwrap();
+                    let png = encode(&desc, &raster, level).unwrap();
+                    let at = format!("{format} {width}x{height} level {}", level.get());
+                    assert_eq!(header(&png).1, colour, "{at}");
+                    let (out, back) = decode(&png).unwrap();
+                    assert_eq!((out.pixel, out.width, out.height), (bare, width, height));
+                    assert!(back == expected, "{at}");
+                    // The same file as the image without alpha gives.
+                    let bare = ImageDescriptor::new(width, height, bare).unwrap();
+                    assert!(png == encode(&bare, &expected, level).unwrap(), "{at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_is_kept_if_any_pixel_is_not_opaque() {
+        for (format, ..) in ALPHA {
+            for (width, height) in [(1, 1), (23, 17), (31, 300)] {
+                let desc = ImageDescriptor::new(width, height, format).unwrap();
+                let opaque = with_alpha(format, sample(&desc), 255);
+                let mut rasters = vec![with_alpha(format, sample(&desc), 0)];
+                let pixels = (width * height) as usize;
+                for pixel in [0, pixels / 2, pixels - 1] {
+                    // One below full, in each byte of a 16-bit alpha.
+                    for byte in 1..=format.sample_kind().size() {
+                        let mut raster = opaque.clone();
+                        raster[(pixel + 1) * format.bytes_per_pixel() - byte] = 254;
+                        rasters.push(raster);
+                    }
+                }
+                for raster in rasters {
+                    for level in 0..=9 {
+                        let png = encode(&desc, &raster, Level::new(level).unwrap()).unwrap();
+                        let (out, back) = decode(&png).unwrap();
+                        assert_eq!(out.pixel, format, "level {level}");
+                        assert!(back == raster, "{format} {width}x{height} level {level}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Artwork as icons and text are: a few stamps, over and over, at any
+    /// place on white. Filters tell the copies apart.
+    fn artwork(width: usize, height: usize) -> Vec<u8> {
+        const SIDE: usize = 12;
+        let mut state = 1_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as usize
+        };
+        let stamps: Vec<Vec<u8>> = (0..6)
+            .map(|_| (0..SIDE * SIDE * 3).map(|_| next() as u8).collect())
+            .collect();
+        let mut raster = vec![255; width * height * 3];
+        for _ in 0..width * height / 480 {
+            let stamp = &stamps[next() % 6];
+            let (x, y) = (next() % (width - SIDE), next() % (height - SIDE));
+            for (row, line) in stamp.chunks(SIDE * 3).enumerate() {
+                let at = ((y + row) * width + x) * 3;
+                raster[at..at + SIDE * 3].copy_from_slice(line);
+            }
+        }
+        raster
+    }
+
+    /// A gradient both ways, in steps: flat by the measure, but no two rows
+    /// have much in common until they are filtered.
+    fn slope(width: usize, height: usize) -> Vec<u8> {
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| [(x / 3) as u8, (90 + x * y / 700) as u8, (y / 3) as u8])
+            .collect()
+    }
+
+    #[test]
+    fn artwork_is_not_filtered_from_level_4_where_that_is_smaller() {
+        // More than one band, one, the fewest rows sampled, and too few.
+        for height in [800_usize, 300, 257, 256, 60] {
+            let desc = ImageDescriptor::new(240, height as u32, PixelFormat::Rgb8).unwrap();
+            for (picture, bare) in [(artwork(240, height), true), (slope(240, height), false)] {
+                for level in 1..=9 {
+                    let level = Level::new(level).unwrap();
+                    let png = encode(&desc, &picture, level).unwrap();
+                    assert!(decode(&png).unwrap().1 == picture);
+                    let none = row_filters(&png, 720).iter().all(|&filter| filter == 0);
+                    assert_eq!(none, bare && level.get() >= 4, "level {}", level.get());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_image_of_few_rows_is_never_larger_than_with_filters() {
+        // Artwork where a sample would be, in a slope that needs filters: a
+        // 256-row icon came out 17% larger for being judged by its middle.
+        let mut picture = slope(240, 256);
+        let middle = 96 * 720..160 * 720;
+        picture[middle.clone()].copy_from_slice(&artwork(240, 256)[middle]);
+        let lines = |picture: &[u8]| Lines {
+            data: (picture.chunks(720))
+                .flat_map(|row| [&[0], row].concat())
+                .collect(),
+            len: 721,
+            stride: 3,
+        };
+        for level in 4..=9 {
+            let level = Level::new(level).unwrap();
+            assert!(
+                lines(&picture)
+                    .sample_is_smaller_unfiltered(|data| {
+                        zlib_compress(data, level).map_err(crate::compress_error)
+                    })
+                    .unwrap(),
+                "a sample is misled at level {}",
+                level.get()
+            );
+            for picture in [&picture, &slope(240, 256), &artwork(240, 256)] {
+                let unfiltered = zlib_compress(&lines(picture).data, level).unwrap();
+                let mut filtered = lines(picture);
+                filtered.filter(Trials::Every);
+                let filtered = zlib_compress(&filtered.data, level).unwrap();
+                let written = lines(picture).compress(level).unwrap();
+                assert_eq!(written.len(), unfiltered.len().min(filtered.len()));
+            }
+            let mut filtered = lines(&picture);
+            filtered.filter(Trials::Every);
+            let filtered = zlib_compress(&filtered.data, level).unwrap();
+            let unfiltered = zlib_compress(&lines(&picture).data, level).unwrap();
+            assert!(filtered.len() < unfiltered.len(), "and it matters");
+        }
+    }
+
+    #[test]
+    fn noise_is_not_flat_and_keeps_its_filters() {
+        let lines = |pixels: &[u8]| Lines {
+            data: pixels
+                .chunks(720)
+                .flat_map(|row| [&[0], row].concat())
+                .collect(),
+            len: 721,
+            stride: 3,
+        };
+        assert!(lines(&artwork(240, 100)).is_flat());
+        assert!(lines(&slope(240, 100)).is_flat());
+        let mut state = 1_u32;
+        let noise: Vec<u8> = (0..72_000)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        assert!(!lines(&noise).is_flat());
+    }
+
+    #[test]
+    fn a_small_noisy_image_is_compressed_once_and_filtered() {
+        let mut state = 1_u32;
+        let noise: Vec<u8> = (0..720 * 256)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        // What is compressed, in order: how many rows, and if any is filtered.
+        let passes = |picture: &[u8], level| {
+            let lines = Lines {
+                data: (picture.chunks(720))
+                    .flat_map(|row| [&[0], row].concat())
+                    .collect(),
+                len: 721,
+                stride: 3,
+            };
+            let mut passes = Vec::new();
+            let level = Level::new(level).unwrap();
+            let deflate = |data: &[u8]| {
+                let filtered = data.chunks(721).any(|line| line[0] != 0);
+                passes.push((data.len() / 721, filtered));
+                zlib_compress(data, level).map_err(crate::compress_error)
+            };
+            lines.compress_by(level, deflate).unwrap();
+            passes
+        };
+        for rows in [64, 256] {
+            for level in 1..=8 {
+                assert_eq!(passes(&noise[..720 * rows], level), [(rows, true)]);
+            }
+            assert_eq!(
+                passes(&noise[..720 * rows], 9),
+                [(rows, false), (rows, true)]
+            );
+        }
+        // Flat ones are compressed both ways, or sampled if taller.
+        for level in 4..=8 {
+            let both = [(256, false), (256, true)];
+            assert_eq!(passes(&slope(240, 256), level), both);
+            let sampled = [(64, false), (64, true), (257, true)];
+            assert_eq!(passes(&slope(240, 257), level), sampled);
+        }
+    }
+
+    #[test]
+    fn level_9_is_the_smaller_of_both_ways() {
+        let desc = ImageDescriptor::new(240, 200, PixelFormat::Rgb8).unwrap();
+        for picture in [artwork(240, 200), slope(240, 200), sample(&desc)] {
+            let lines = || Lines {
+                data: picture
+                    .chunks(720)
+                    .flat_map(|row| [&[0], row].concat())
+                    .collect(),
+                len: 721,
+                stride: 3,
+            };
+            let unfiltered = zlib_compress(&lines().data, Level::BEST).unwrap();
+            let mut filtered = lines();
+            filtered.filter(Trials::Every);
+            let filtered = zlib_compress(&filtered.data, Level::BEST).unwrap();
+            let written = lines().compress(Level::BEST).unwrap();
+            assert_eq!(written.len(), unfiltered.len().min(filtered.len()));
+        }
+    }
+
+    #[test]
+    fn nothing_is_written_until_finish() {
+        let desc = ImageDescriptor::new(4, 2, PixelFormat::Rgba8).unwrap();
+        let mut encoder = PngEncoder::new();
+        encoder.set_exif(Some(b"II*\0")).unwrap();
+        let mut out = Vec::new();
+        encoder.write_header(&desc, &mut out).unwrap();
+        encoder.write_row(&[255; 16], &mut out).unwrap();
+        encoder.write_row(&[255; 16], &mut out).unwrap();
+        assert!(out.is_empty());
+        encoder.finish(&mut out).unwrap();
+        assert!(out.starts_with(&SIGNATURE) && has_chunk(&out, b"eXIf"));
     }
 
     #[test]

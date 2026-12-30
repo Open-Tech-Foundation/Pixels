@@ -61,6 +61,11 @@ encoder.finish(&mut out)?;
 | `AvifCodec`, `probe` | Signature detection |
 | `Meta`, `Item`, boxes | The HEIF container, for direct use |
 
+## Supported processors
+
+x86-64-v3 (with AVX2: Intel Core from 2013, AMD from 2015) or 64-bit ARM. Older
+processors are not supported.
+
 ## Part of Pixels
 
 | Crate | Role |

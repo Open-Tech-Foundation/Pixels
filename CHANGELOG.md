@@ -6,6 +6,32 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
+### Changed
+- PNG: an image with alpha whose every pixel is opaque is written without the
+  alpha channel, as WebP and AVIF already were. The file then decodes as
+  `Rgb8`, not `Rgba8`; as `Rgb16`, not `Rgba16`; as `Gray8`, not `GrayA8`. The
+  pixels are the same (ADR-0026).
+- PNG: from level 4, the encoder chooses for each image between filtering its
+  rows as before and not at all, which suits text, icons and other flat
+  artwork. It judges by a sample of 64 rows in every 512; a flat image of 256
+  rows or fewer, and any at level 9, it compresses both ways and keeps the
+  smaller. Photographs keep their filters and are compressed once.
+  With the change above, TreeFrame's 21 golden images are 15% smaller in total
+  at the default level, and none is larger (ADR-0026).
+- `PngEncoder` writes nothing to the sink until `finish`, as the header
+  depends on every pixel.
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.9
+  (`otf-2d-engine-*`), whose types are part of its API; build scenes with the
+  same version. Drawn pixels are unchanged. Build x86-64 programs that draw
+  with `-C target-cpu=x86-64-v3`: without it, gradients and soft shadows take
+  up to 2.4 times as long.
+- Every task in `tasks.toml`, and so CI, builds for x86-64-v3, the one x86-64
+  supported.
+- The READMEs state the supported processors: x86-64-v3, which includes AVX2,
+  or 64-bit ARM.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added
