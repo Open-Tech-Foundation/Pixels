@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
 ### Added
 - LUT-based ICC profiles convert to sRGB (ADR-0024): `lut8`, `lut16`, `mAB`
   and `mBA` tables of 3 or 4 channels, to XYZ or Lab, through the perceptual
