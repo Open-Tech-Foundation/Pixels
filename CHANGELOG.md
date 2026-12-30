@@ -19,6 +19,8 @@ versioning: [SemVer](https://semver.org/).
   is checked before anything is allocated. `PixelsError` converts from
   `Unconvertible`.
 - An `icc` fuzz target.
+- `testdata/overlay`: the overlay of `tsr bench:png` as a test input for
+  otf-compress, whose 0.4 makes it larger than 0.3 did.
 - CMYK and YCCK JPEGs, baseline and progressive, and 8- and 16-bit CMYK TIFFs
   open, as sRGB (ADR-0025). They are converted through their CMYK profile.
   Without one the colours are assumed, by the formula Chrome uses, and
