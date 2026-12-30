@@ -43,6 +43,12 @@ versioning: [SemVer](https://semver.org/).
   the photo are up to 6% smaller; the translucent overlay is larger, by 1-4%
   at levels 3-7, 14% at 9 and 17% at 1.
 
+### Fixed
+- Fuzzing: a long input's edits to a valid file are drawn from all of it. They
+  were read from its first bytes, which in a grown corpus are a format's
+  magic number, so nearly every WebP input made the same edit. The `inflate`
+  target also builds valid DEFLATE streams from its input.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added
