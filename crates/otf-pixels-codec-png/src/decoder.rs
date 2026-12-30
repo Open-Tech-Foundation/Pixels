@@ -12,15 +12,18 @@
 //! # Memory
 //!
 //! A non-interlaced PNG **streams**: chunks are walked one piece at a time,
-//! inflate runs incrementally, and each scanline is unfiltered and expanded as
-//! it arrives. Peak memory is two scanlines plus the 32 KiB inflate window and
-//! a read buffer — none of which grow with image height. That is what makes
-//! SPEC §Guarantees 1 true for PNG rather than merely claimed.
+//! inflate decodes one scanline at a time into a buffer of exactly its size,
+//! and each scanline is unfiltered and expanded as it arrives. Peak memory is
+//! two scanlines plus the 32 KiB inflate window and a read buffer — none of
+//! which grow with image height, or with how far the compressed data expands.
+//! That is what makes SPEC §Guarantees 1 true for PNG rather than merely
+//! claimed.
 //!
 //! Interlaced PNG is **internally buffered**, as SPEC §Formats says: Adam7
 //! scatters each pass across the whole image, so no row is final until every
 //! pass has been read. That is ADR-0005's stated allowance for formats that
-//! leave no choice.
+//! leave no choice. The passes are inflated by the scanline too, so what is
+//! held is the image, never the compressed data or the filtered passes.
 
 use otf_pixels_core::{
     Background, Codec, Comment, DecodeCapability, Decoder, Density, Format, ImageDescriptor,
@@ -31,7 +34,7 @@ use crate::format::{
     ChunkReader, ChunkStream, ColorType, Filter, Header, SIGNATURE, adam7_pass_size,
     adam7_position, unfilter,
 };
-use otf_compress::{ZlibStream, zlib_decompress};
+use otf_compress::{Status, ZlibStream, zlib_decompress};
 
 /// The specification's cap on a `PLTE` chunk: 256 entries of three bytes.
 const MAX_PLTE: usize = 256 * 3;
@@ -183,15 +186,20 @@ struct Prelude<S: Source> {
 struct Streaming<S: Source> {
     chunks: ChunkStream<S>,
     zlib: ZlibStream,
-    /// Decompressed but not yet consumed filtered bytes.
-    filtered: Vec<u8>,
-    /// Read cursor into `filtered`.
-    at: usize,
+    /// Compressed bytes read from the source, of which `waiting` are still
+    /// to be inflated.
+    input: Vec<u8>,
+    waiting: std::ops::Range<usize>,
+    /// What `zlib` said it needs next: only when that is input is all of
+    /// `waiting` used.
+    wants: Status,
+    /// The scanline being inflated: its filter byte, then its samples.
+    line: Vec<u8>,
     /// The previous reconstructed scanline, which filters predict from.
     previous: Vec<u8>,
     palette: Option<Vec<[u8; 3]>>,
     transparency: Option<Transparency>,
-    /// Set once `IEND` is reached or the final `IDAT` is consumed.
+    /// Set once `IEND` is reached.
     input_done: bool,
 }
 
@@ -426,8 +434,10 @@ impl<S: Source> PngDecoder<S> {
             // The limit is the exact filtered size the header implies, which
             // is what makes a decompression bomb a malformed-input error.
             zlib: ZlibStream::new(self.header.filtered_size()),
-            filtered: Vec::new(),
-            at: 0,
+            input: vec![0_u8; READ_CHUNK],
+            waiting: 0..0,
+            wants: Status::NeedsInput,
+            line: Vec::new(),
             previous: vec![0_u8; row_bytes],
             palette,
             transparency,
@@ -435,98 +445,17 @@ impl<S: Source> PngDecoder<S> {
         })
     }
 
-    /// Read the rest of the stream and produce the output-format raster.
-    fn decode_image(&mut self) -> Result<Vec<u8>> {
-        let Some(Prelude {
-            mut chunks,
-            palette,
-            transparency,
-        }) = self.prelude.take()
-        else {
-            return Err(PixelsError::graph("png source was already consumed"));
-        };
-
-        // Construction left the first IDAT open; collect it and any that
-        // follow, skipping ancillary chunks between them.
-        let mut compressed: Vec<u8> = Vec::new();
-        let mut buffer = vec![0_u8; READ_CHUNK];
-        loop {
-            loop {
-                let read = chunks.read_payload(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                compressed.extend_from_slice(buffer.get(..read).unwrap_or(&[]));
-            }
-            chunks.close()?;
-            match &chunks.open_next()? {
-                b"IDAT" => {}
-                b"IEND" => {
-                    chunks.skip_payload()?;
-                    chunks.close()?;
-                    break;
-                }
-                _ => {
-                    // Unknown critical chunks mean the image cannot be
-                    // rendered correctly; ancillary ones are skipped (§5.4).
-                    if !chunks.is_ancillary() {
-                        return Err(PixelsError::malformed(
-                            "png",
-                            format!("unknown critical chunk `{}`", chunks.name()),
-                        ));
-                    }
-                    chunks.skip_payload()?;
-                }
-            }
-        }
-
-        // The limit is the exact filtered size the header implies, which is
-        // what makes a decompression bomb a malformed-input error.
-        let filtered = zlib_decompress(&compressed, self.header.filtered_size())
-            .map_err(crate::compress_error)?;
-        let samples = self.unfilter_all(&filtered)?;
-        self.expand(&samples, palette.as_deref(), transparency.as_ref())
-    }
-
-    /// Reverse filtering, producing unfiltered sample rows in PNG layout.
+    /// Read the rest of the stream and produce the output-format raster, for
+    /// interlaced images.
     ///
-    /// For interlaced images the passes are deinterlaced into a single raster
-    /// of `height` rows here, so everything downstream sees one image.
-    fn unfilter_all(&self, filtered: &[u8]) -> Result<Vec<u8>> {
+    /// Each Adam7 pass is an independent filtered raster, whose pixels are
+    /// scattered into their positions in the full image as each of its
+    /// scanlines arrives.
+    fn decode_image(&mut self) -> Result<Vec<u8>> {
+        let mut stream = self.begin_streaming()?;
         let stride = self.header.filter_stride();
         let full_row = self.header.row_bytes(self.header.width);
-
-        if !self.header.interlaced {
-            let mut out = vec![0_u8; self.header.height as usize * full_row];
-            let mut previous = vec![0_u8; full_row];
-            let mut at = 0;
-            for y in 0..self.header.height as usize {
-                let filter_byte = filtered
-                    .get(at)
-                    .copied()
-                    .ok_or_else(|| PixelsError::malformed("png", "raster ends early"))?;
-                let filter = Filter::from_byte(filter_byte)?;
-                at += 1;
-                let row = filtered
-                    .get(at..at + full_row)
-                    .ok_or_else(|| PixelsError::malformed("png", "scanline ends early"))?;
-                at += full_row;
-
-                let mut current = row.to_vec();
-                unfilter(filter, &mut current, &previous, stride)?;
-                let start = y * full_row;
-                if let Some(slot) = out.get_mut(start..start + full_row) {
-                    slot.copy_from_slice(&current);
-                }
-                previous = current;
-            }
-            return Ok(out);
-        }
-
-        // Adam7: each pass is an independent filtered raster, then its pixels
-        // are scattered into their positions in the full image.
-        let mut out = vec![0_u8; self.header.height as usize * full_row];
-        let mut at = 0;
+        let mut samples = Vec::new();
         for pass in 0..7 {
             let (pass_width, pass_height) =
                 adam7_pass_size(pass, self.header.width, self.header.height);
@@ -534,35 +463,33 @@ impl<S: Source> PngDecoder<S> {
                 continue;
             }
             let pass_row = self.header.row_bytes(pass_width);
-            let mut previous = vec![0_u8; pass_row];
+            stream.previous.clear();
+            stream.previous.resize(pass_row, 0);
             for y in 0..pass_height {
-                let filter_byte = filtered.get(at).copied().ok_or_else(|| {
-                    PixelsError::malformed("png", format!("pass {pass} ends early"))
-                })?;
-                let filter = Filter::from_byte(filter_byte)?;
-                at += 1;
-                let row = filtered.get(at..at + pass_row).ok_or_else(|| {
-                    PixelsError::malformed("png", format!("pass {pass} scanline ends early"))
-                })?;
-                at += pass_row;
-
-                let mut current = row.to_vec();
-                unfilter(filter, &mut current, &previous, stride)?;
+                let current = stream.next_scanline(pass_row, stride)?;
+                // Not before there is data to put in it.
+                if samples.is_empty() {
+                    samples = vec![0_u8; self.header.height as usize * full_row];
+                }
                 for x in 0..pass_width {
                     let (image_x, image_y) = adam7_position(pass, x, y);
                     copy_pixel_bits(
                         &current,
                         x as usize,
-                        &mut out,
+                        &mut samples,
                         image_y as usize * full_row,
                         image_x as usize,
                         self.header.bits_per_pixel(),
                     );
                 }
-                previous = current;
             }
         }
-        Ok(out)
+        stream.finalize()?;
+        self.expand(
+            &samples,
+            stream.palette.as_deref(),
+            stream.transparency.as_ref(),
+        )
     }
 
     /// Convert unfiltered PNG samples into the engine's output format.
@@ -681,65 +608,84 @@ impl<S: Source> PngDecoder<S> {
 }
 
 impl<S: Source> Streaming<S> {
-    /// Pull more compressed bytes and decompress them.
+    /// Read more compressed bytes into `input`, once all before are used.
     ///
-    /// Returns `false` once the stream is exhausted, so a caller asking for a
+    /// Returns `false` once `IEND` is reached, so a caller asking for a
     /// scanline that never arrives gets a truncation error rather than a hang.
     fn refill(&mut self) -> Result<bool> {
-        if self.input_done {
-            return Ok(false);
-        }
-        let mut buffer = vec![0_u8; READ_CHUNK];
-
-        // Walk forward until this feed produced some output, or the stream
-        // ends. An IDAT boundary or a run of ancillary chunks can legitimately
+        // An IDAT boundary or a run of ancillary chunks can legitimately
         // yield nothing, so one pass is not enough.
-        loop {
-            if self.chunks.payload_done() {
-                self.chunks.close()?;
-                // Find the next IDAT, skipping whatever sits between them.
-                loop {
-                    let kind = self.chunks.open_next()?;
-                    match &kind {
-                        b"IDAT" => break,
-                        b"IEND" => {
-                            // Closed, not just recognised: IEND carries a CRC
-                            // like any other chunk, and a stream truncated
-                            // inside it is still a truncated stream.
-                            self.chunks.skip_payload()?;
-                            self.chunks.close()?;
-                            self.input_done = true;
-                            let tail = self.zlib.finish().map_err(crate::compress_error)?;
-                            self.filtered.extend_from_slice(&tail);
-                            return Ok(!tail.is_empty());
+        while !self.input_done {
+            let read = self.chunks.read_payload(&mut self.input)?;
+            if read > 0 {
+                self.waiting = 0..read;
+                return Ok(true);
+            }
+            self.chunks.close()?;
+            // Find the next IDAT, skipping whatever sits between them.
+            loop {
+                let kind = self.chunks.open_next()?;
+                match &kind {
+                    b"IDAT" => break,
+                    b"IEND" => {
+                        // Closed, not just recognised: IEND carries a CRC
+                        // like any other chunk, and a stream truncated
+                        // inside it is still a truncated stream.
+                        self.chunks.skip_payload()?;
+                        self.chunks.close()?;
+                        self.input_done = true;
+                        break;
+                    }
+                    _ => {
+                        // Unknown critical chunks mean the image cannot be
+                        // rendered correctly; ancillary ones are skipped
+                        // (§5.4).
+                        if !self.chunks.is_ancillary() {
+                            return Err(PixelsError::malformed(
+                                "png",
+                                format!("unknown critical chunk `{}`", self.chunks.name()),
+                            ));
                         }
-                        _ => {
-                            if !self.chunks.is_ancillary() {
-                                return Err(PixelsError::malformed(
-                                    "png",
-                                    format!("unknown critical chunk `{}`", self.chunks.name()),
-                                ));
-                            }
-                            self.chunks.skip_payload()?;
-                            self.chunks.close()?;
-                        }
+                        self.chunks.skip_payload()?;
+                        self.chunks.close()?;
                     }
                 }
             }
-
-            let read = self.chunks.read_payload(&mut buffer)?;
-            if read == 0 {
-                continue;
-            }
-            let produced = self
-                .zlib
-                .push(buffer.get(..read).unwrap_or(&[]))
-                .map_err(crate::compress_error)?;
-            if !produced.is_empty() {
-                self.filtered.extend_from_slice(&produced);
-                return Ok(true);
-            }
         }
+        Ok(false)
+    }
+
+    /// Inflate into `out` until it is full or the image data ends; returns
+    /// how much of it was filled.
+    ///
+    /// However far the data expands, no more of it is decoded than fits: what
+    /// is left stays compressed for the next call.
+    fn inflate(&mut self, out: &mut [u8]) -> Result<usize> {
+        let mut filled = 0;
+        while filled < out.len() {
+            if self.wants == Status::Finished {
+                // What `IDAT` data follows is ignored, but the chunks are
+                // still checked, up to `IEND`.
+                while self.refill()? {}
+                break;
+            }
+            if self.wants == Status::NeedsInput && !self.refill()? {
+                // An error, as the stream stopped short.
+                self.zlib.finish().map_err(crate::compress_error)?;
+                break;
+            }
+            let step = self
+                .zlib
+                .decode_into(
+                    self.input.get(self.waiting.clone()).unwrap_or(&[]),
+                    out.get_mut(filled..).unwrap_or(&mut []),
+                )
+                .map_err(crate::compress_error)?;
+            self.waiting.start += step.consumed;
+            filled += step.produced;
+            self.wants = step.status;
+        }
+        Ok(filled)
     }
 
     /// Consume whatever follows the last scanline, so the stream is verified.
@@ -749,11 +695,12 @@ impl<S: Source> Streaming<S> {
     /// reach them, and a corrupt checksum would pass unnoticed — which is
     /// exactly what PngSuite's `xcsn0g01` checks.
     fn finalize(&mut self) -> Result<()> {
-        while self.refill()? {}
-        if !self.input_done {
+        // Every byte the limit allows is in a scanline by now, so a byte more
+        // is the limit's error.
+        if self.inflate(&mut [0])? > 0 {
             return Err(PixelsError::malformed(
                 "png",
-                "stream ends without an IEND chunk",
+                "image data continues after the last scanline",
             ));
         }
         Ok(())
@@ -761,39 +708,18 @@ impl<S: Source> Streaming<S> {
 
     /// Reconstruct the next scanline, returning it in PNG sample layout.
     fn next_scanline(&mut self, row_bytes: usize, stride: usize) -> Result<Vec<u8>> {
-        let want = row_bytes + 1;
-        while self.filtered.len() - self.at < want {
-            if !self.refill()? {
-                return Err(PixelsError::malformed(
-                    "png",
-                    "image data ends before the last scanline",
-                ));
-            }
-        }
-
-        let filter_byte = self
-            .filtered
-            .get(self.at)
-            .copied()
-            .ok_or_else(|| PixelsError::malformed("png", "scanline ends early"))?;
-        let filter = Filter::from_byte(filter_byte)?;
-        let start = self.at + 1;
-        let mut current = self
-            .filtered
-            .get(start..start + row_bytes)
-            .ok_or_else(|| PixelsError::malformed("png", "scanline ends early"))?
-            .to_vec();
-        self.at = start + row_bytes;
-
-        // Consumed bytes are dropped rather than accumulated, which is what
-        // keeps this buffer at one scanline rather than one image.
-        if self.at >= self.filtered.len() {
-            self.filtered.clear();
-            self.at = 0;
-        } else if self.at > READ_CHUNK {
-            self.filtered.drain(..self.at);
-            self.at = 0;
-        }
+        let mut line = std::mem::take(&mut self.line);
+        line.resize(row_bytes + 1, 0);
+        let filled = self.inflate(&mut line)?;
+        let (Some((&filter, samples)), true) = (line.split_first(), filled == line.len()) else {
+            return Err(PixelsError::malformed(
+                "png",
+                "image data ends before the last scanline",
+            ));
+        };
+        let filter = Filter::from_byte(filter)?;
+        let mut current = samples.to_vec();
+        self.line = line;
 
         unfilter(filter, &mut current, &self.previous, stride)?;
         self.previous.clear();
@@ -1275,5 +1201,119 @@ impl Codec for PngCodec {
 
     fn probe(&self, prefix: &[u8]) -> bool {
         probe(prefix)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests operate on known-good values")]
+mod tests {
+    use super::*;
+    use otf_compress::Crc32;
+
+    /// A greyscale PNG of `width` by `height` whose filtered data is
+    /// `filtered`, compressed and cut into `IDAT`s of `piece` bytes.
+    fn png(width: u32, height: u32, interlaced: bool, filtered: &[u8], piece: usize) -> Vec<u8> {
+        let mut compressed = crate::zlib_compress(filtered, crate::Level::BEST).unwrap();
+        // Bytes after the stream, which are ignored.
+        compressed.extend([1, 2, 3]);
+        let mut out = SIGNATURE.to_vec();
+        let mut chunk = |kind: &[u8; 4], payload: &[u8]| {
+            out.extend(u32::try_from(payload.len()).unwrap().to_be_bytes());
+            let body = [kind, payload].concat();
+            out.extend(&body);
+            out.extend(Crc32::of(&body).to_be_bytes());
+        };
+        let mut ihdr = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        ihdr.extend([8, 0, 0, 0, u8::from(interlaced)]);
+        chunk(b"IHDR", &ihdr);
+        for data in compressed.chunks(piece) {
+            chunk(b"IDAT", data);
+            chunk(b"IDAT", &[]);
+        }
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    fn decode(data: &[u8]) -> Result<Vec<u8>> {
+        let mut decoder = PngDecoder::new(data, Limits::default())?;
+        let row = decoder.descriptor().row_bytes();
+        let mut out = vec![0; row * decoder.descriptor().height as usize];
+        for line in out.chunks_mut(row) {
+            decoder.read_row(line)?;
+        }
+        Ok(out)
+    }
+
+    /// Filtered data for a picture of zeros.
+    fn blank(width: u32, height: u32, interlaced: bool) -> Vec<u8> {
+        let header = Header::parse(
+            &[
+                &width.to_be_bytes()[..],
+                &height.to_be_bytes(),
+                &[8, 0, 0, 0, u8::from(interlaced)],
+            ]
+            .concat(),
+            &Limits::default(),
+        )
+        .unwrap();
+        vec![0; header.filtered_size()]
+    }
+
+    #[test]
+    fn a_row_inflates_no_more_than_the_row() {
+        // 16 MiB of zeros, whole in the first read of the source.
+        let file = png(4096, 4096, false, &blank(4096, 4096, false), usize::MAX);
+        assert!(file.len() < READ_CHUNK);
+        let mut decoder = PngDecoder::new(&file[..], Limits::default()).unwrap();
+        let mut row = vec![0; 4096];
+        for _ in 0..3 {
+            decoder.read_row(&mut row).unwrap();
+            let stream = decoder.stream.as_ref().unwrap();
+            assert_eq!(stream.line.len(), 4097);
+            assert!(
+                stream.waiting.len() > file.len() / 2,
+                "the rest is still compressed: {:?} of {}",
+                stream.waiting,
+                file.len()
+            );
+        }
+    }
+
+    #[test]
+    fn data_past_the_last_scanline_is_an_error() {
+        for interlaced in [false, true] {
+            let mut data = blank(9, 7, interlaced);
+            assert_eq!(
+                decode(&png(9, 7, interlaced, &data, usize::MAX)).unwrap(),
+                [0; 63]
+            );
+            for extra in [1, 1 << 20] {
+                let len = data.len();
+                data.resize(len + extra, 0);
+                let error = decode(&png(9, 7, interlaced, &data, usize::MAX)).unwrap_err();
+                assert_eq!(error.code(), otf_pixels_core::ErrorCode::Malformed);
+                data.truncate(len);
+            }
+            data.pop();
+            let error = decode(&png(9, 7, interlaced, &data, usize::MAX)).unwrap_err();
+            assert_eq!(error.code(), otf_pixels_core::ErrorCode::Malformed);
+        }
+    }
+
+    #[test]
+    fn pixels_do_not_depend_on_how_the_data_is_cut() {
+        for interlaced in [false, true] {
+            // Filter 0 or 1 at any place a scanline may start, then noise.
+            let mut data = blank(40, 30, interlaced);
+            for (i, byte) in data.iter_mut().enumerate() {
+                *byte = if i % 3 == 0 { 0 } else { 1 };
+            }
+            let whole = decode(&png(40, 30, interlaced, &data, usize::MAX)).unwrap();
+            assert!(whole.iter().any(|&v| v > 1), "some rows are filtered");
+            for piece in [1, 2, 7, 64] {
+                let cut = decode(&png(40, 30, interlaced, &data, piece)).unwrap();
+                assert!(cut == whole, "{piece}-byte chunks");
+            }
+        }
     }
 }

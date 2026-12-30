@@ -6,6 +6,17 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- PNG image data is inflated one scanline at a time into a buffer of exactly
+  its size (otf-compress 0.4's `decode_into`), so a zlib bomb stops at the
+  row being read; before, a 64 KiB read could expand to as much as the whole
+  image at once. Interlaced files no longer hold their compressed data and
+  filtered passes in memory as well as the image.
+- otf-compress 0.4. PNG and Deflate TIFF files are written with other bytes,
+  which decode to the same pixels. On `tsr bench:png`'s pictures the card and
+  the photo are up to 6% smaller; the translucent overlay is larger, by 1-4%
+  at levels 3-7, 14% at 9 and 17% at 1.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added
