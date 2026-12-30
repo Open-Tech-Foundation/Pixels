@@ -18,6 +18,11 @@ versioning: [SemVer](https://semver.org/).
   default level, and none is larger.
 - `PngEncoder` writes nothing to the sink until `finish`, as the header
   depends on every pixel.
+- **Breaking** for the `draw` feature: moved to 2D-Engine 0.9
+  (`otf-2d-engine-*`), whose types are part of its API; build scenes with the
+  same version. Drawn pixels are unchanged. Build x86-64 programs that draw
+  with `-C target-cpu=x86-64-v3`: without it, gradients and soft shadows take
+  up to 2.4 times as long.
 - The READMEs state the supported processors: x86-64-v3, which includes AVX2,
   or 64-bit ARM.
 

@@ -267,21 +267,21 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "otf-2d-engine-cache"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80f86e98c45a85b9e02609370b774ece0debd6fadbf76e462239b843a32a99ac"
+checksum = "c13e587e98c106874ca6aa552825e6153236af8e682a249b0dfa1ad18e548b23"
 
 [[package]]
 name = "otf-2d-engine-color"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d6c89b37b50e12fd6c806c4475e835b43a5a99cd6d57e8f4843cf23824da885"
+checksum = "6dd77e072f20397f755200190ca2dedf2fc4e1fadbe08369b89aed141f3826ab"
 
 [[package]]
 name = "otf-2d-engine-cpu"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15d71e267e9ea72df8882977e622aad33f6add42f62fe81255c2b66a4e6730aa"
+checksum = "4e3ea911bcdbfe7f7a56cfae4acd4f5474f165a04506933930b4a0362be1a99c"
 dependencies = [
  "otf-2d-engine-cache",
  "otf-2d-engine-color",
@@ -292,9 +292,9 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-draw"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8470fb50532775141160d441b980bbe4b5de032659c844d3b6a7325e19ae3b6"
+checksum = "3d68df9d183a51c1c6df211d26f37cf1a5ec7f17f5351151f50534a2b847fe69"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
@@ -306,15 +306,15 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-geom"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fac9769c8e6aef6f16041b36be6f5343a5c80c54f6b3d649a49e88aabc13c51"
+checksum = "a317635170394582c94e772517dc85c1fe97fc715cea48ad5959794d286dd093"
 
 [[package]]
 name = "otf-2d-engine-raster"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eacb365986b7f5c6a96f966c42d96309a27b2fa18a09548f51c3ee992289c1bd"
+checksum = "1768ff89f0d7523ec5c0d11c51cfc8b62dcdc0bc52b73aaa5a7197dcab16415a"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
@@ -324,9 +324,9 @@ dependencies = [
 
 [[package]]
 name = "otf-2d-engine-scene"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32e5f74b04ae9b686d6114c0735b6d56e13cc57b2d848f9ed49e517848dbb14b"
+checksum = "b6e46baba65fd1d6390495f3cea044c23625da868f19c837de5db21b7cacfedf"
 dependencies = [
  "otf-2d-engine-color",
  "otf-2d-engine-geom",
