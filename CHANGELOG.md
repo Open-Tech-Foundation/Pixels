@@ -6,6 +6,10 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The READMEs state the supported processors: x86-64-v3, which includes AVX2,
+  or 64-bit ARM.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added

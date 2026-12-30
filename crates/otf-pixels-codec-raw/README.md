@@ -60,6 +60,11 @@ encoder.finish(&mut out)?;
 | `RawDecoder`, `RawEncoder` | Decoder and encoder |
 | `RawCodec` | Registry entry (raw has no magic bytes) |
 
+## Supported processors
+
+x86-64-v3 (with AVX2: Intel Core from 2013, AMD from 2015) or 64-bit ARM. Older
+processors are not supported.
+
 ## Part of Pixels
 
 | Crate | Role |
