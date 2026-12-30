@@ -23,6 +23,8 @@ versioning: [SemVer](https://semver.org/).
   same version. Drawn pixels are unchanged. Build x86-64 programs that draw
   with `-C target-cpu=x86-64-v3`: without it, gradients and soft shadows take
   up to 2.4 times as long.
+- Every task in `tasks.toml`, and so CI, builds for x86-64-v3, the one x86-64
+  supported.
 - The READMEs state the supported processors: x86-64-v3, which includes AVX2,
   or 64-bit ARM.
 

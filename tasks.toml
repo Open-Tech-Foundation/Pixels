@@ -10,9 +10,10 @@
 #   tsr <task> --dry-run  print the command, run nothing
 
 # Warnings are failures. The lint policy lives in the workspace manifest; this
-# makes it binding rather than advisory, locally exactly as in CI.
+# makes it binding rather than advisory, locally exactly as in CI. Every task
+# builds for x86-64-v3, the one x86-64 supported (Code Policy, sections 2 and 6).
 [env]
-RUSTFLAGS = "-D warnings"
+RUSTFLAGS = "-D warnings -C target-cpu=x86-64-v3"
 
 [tasks.fmt]
 run = "cargo fmt --all --check"
