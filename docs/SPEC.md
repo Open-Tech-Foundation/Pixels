@@ -35,9 +35,16 @@ implementation detail and may change without notice.
   an output keeps them, density when set or kept; see EMBEDDING.md for
   where each format puts them. PNG text after the image data is not read.
 - JPEG headers: `read_jpeg_header` describes a JPEG without decoding it,
-  CMYK and YCCK included (their pixels are `Unsupported`), with the Adobe
+  CMYK and YCCK included, with the Adobe
   APP14 transform and whether CMYK is stored inverted, for containers that
   embed JPEG data unchanged.
+- CMYK: JPEG (CMYK and YCCK, baseline and progressive) and TIFF (`Separated`,
+  8 and 16 bits) open as sRGB whatever `OpenOptions::to_srgb` says, through
+  their profile. Without a CMYK profile the colours are assumed, by
+  `R = (1 − C)(1 − K)` as in Chrome, and `SourceMetadata::cmyk_conversion`
+  says so. A CMYK profile that is damaged or too large fails the open. JPEG
+  ink is taken as inverted with an Adobe marker or without (ADR-0025). CMYK
+  is not written.
 - Image diff: `Image::diff(other, options)` is pixelmatch 8's comparison
   (same counts and diff image), on RGBA8 sRGB, for visual regression tests.
 - Renderer pixels: `Image::to_linear_premultiplied` and

@@ -49,7 +49,7 @@ fn thumbnail(image: &Image) -> Result<Image> {
 | `Composite`, `Blend` | Overlay one image on another |
 | `ExtractChannel`, `Flatten` | Pick a channel; flatten alpha onto a colour |
 | `ConvertFormat` | Change pixel format (bit depth, channels) |
-| `ToSrgb`, `Conversion` | ICC profile to sRGB |
+| `ToSrgb`, `Conversion`, `CmykConversion` | ICC profile to sRGB, matrix or table; CMYK to sRGB |
 
 ## Part of Pixels
 

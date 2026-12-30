@@ -96,7 +96,7 @@ decodes nothing. What opening does by default, each switchable on
 | Option | Default | Effect |
 |---|---|---|
 | `auto_orient` | on | EXIF / HEIF orientation applied, so `metadata()` reports upright dimensions |
-| `to_srgb` | on | an ICC profile is converted to sRGB (matrix/TRC and table-based profiles) and dropped |
+| `to_srgb` | on | an ICC profile is converted to sRGB (matrix/TRC and table-based profiles) and dropped; CMYK files are converted either way, and `SourceMetadata::cmyk_conversion` says whether by their profile or by an assumed formula |
 | `animated` | off | an animation's first frame is the image; on, every frame is processed; see below |
 | `first_frame`, `frame_count` | 0, all | which frames of an animation (sharp's `page`, `pages`); `with_frames(first, count)` |
 | `page` | 0 | which page of a multi-page TIFF to open; `Image::pages()` counts them |

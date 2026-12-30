@@ -28,6 +28,22 @@ Fixtures
 ``{rgb_*}.png``        an RGB card tagged with the profile, and its
 ``{rgb_*}.srgb.raw``.
 
+CMYK files, in ``cmyk/`` beside the first directory
+----------
+``adobe.jpg``          baseline, Adobe marker with transform 0, inverted, with
+                       the profile ``cmyk_v2_lut8``.
+``adobe_progressive.jpg``  the same, progressive, with ``cmyk_v4``.
+``ycck.jpg``           baseline, Adobe marker with transform 2, ``cmyk_v4``.
+``ycck_progressive.jpg``   the same, progressive, with ``cmyk_v2_lut8``.
+``no_profile.jpg``     ``adobe.jpg`` without its profile.
+``no_marker.jpg``      and without its Adobe marker either.
+``{jpeg}.cmyk.raw``    libjpeg's decode (through Pillow), 255 being full ink.
+``lzw.tif``            8-bit, LZW with a predictor, with ``cmyk_v2``.
+``sixteen.tif``        16-bit big-endian, no profile: `cmyk.raw` times 257.
+``{file}.srgb.raw``    lcms2's conversion of that decode, for a file with a
+                       profile; else (255 - ink)(255 - black) / 255, rounded,
+                       which is what Skia does.
+
 Requires Pillow (with lcms2).
 """
 
@@ -38,7 +54,7 @@ import itertools
 import os
 import struct
 
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("icc_reference", os.path.join(HERE, "regenerate-icc-reference.py"))
@@ -241,6 +257,89 @@ def cmyk_card(size):
     return Image.frombytes("CMYK", (size, size), bytes(itertools.chain(*rows)))
 
 
+def without(jpeg, *markers):
+    """`jpeg` less its segments of these kinds."""
+    out, at = jpeg[:2], 2
+    while jpeg[at + 1] != 0xDA:
+        end = at + 2 + int.from_bytes(jpeg[at + 2 : at + 4], "big")
+        if jpeg[at + 1] not in markers:
+            out += jpeg[at:end]
+        at = end
+    return out + jpeg[at:]
+
+
+APP2, APP14 = 0xE2, 0xEE
+
+
+def jpeg_of(inks, **options):
+    """Pillow writes CMYK inverted, with an Adobe marker of transform 0."""
+    out = io.BytesIO()
+    inks.save(out, "JPEG", quality=92, **options)
+    return out.getvalue()
+
+
+def ycck_jpeg(inks, **options):
+    """Inverted CMY is an RGB that YCCK defines as inverted again, so it
+    stores the YCbCr of the ink amounts, and black inverted. Pillow is given
+    the planes inverted, as it inverts them back, and the marker is changed."""
+    c, m, y, k = inks.split()
+    planes = Image.merge("RGB", (c, m, y)).convert("YCbCr").split()
+    planes = [p.point(lambda v: 255 - v) for p in planes]
+    data = bytearray(jpeg_of(Image.merge("CMYK", (*planes, k)), **options))
+    at = data.index(b"Adobe") + 11
+    assert data[at] == 0
+    data[at] = 2
+    return bytes(data)
+
+
+def by_formula(inks):
+    out = bytearray()
+    raw = inks.tobytes()
+    for i in range(0, len(raw), 4):
+        out += bytes(((255 - v) * (255 - raw[i + 3]) + 127) // 255 for v in raw[i : i + 3])
+    return bytes(out)
+
+
+def tiff16(image):
+    """A one-strip 16-bit big-endian CMYK TIFF."""
+    width, height = image.size
+    data = b"".join(struct.pack(">H", v * 257) for v in image.tobytes())
+    bits = 8 + len(data)
+    ifd = [(256, 4, 1, width), (257, 4, 1, height), (258, 3, 4, bits), (259, 3, 1, 1 << 16), (262, 3, 1, 5 << 16),
+           (273, 4, 1, 8), (277, 3, 1, 4 << 16), (278, 4, 1, height), (279, 4, 1, len(data)), (332, 3, 1, 1 << 16)]
+    table = struct.pack(">H", len(ifd)) + b"".join(struct.pack(">HHII", *entry) for entry in ifd) + b"\0" * 4
+    return b"MM\0*" + struct.pack(">I", bits + 8) + data + struct.pack(">4H", *[16] * 4) + table
+
+
+def cmyk_files(out, inks, profiles):
+    os.makedirs(out, exist_ok=True)
+    # JPEG blurs hard edges, which would only test how much.
+    soft = Image.merge("CMYK", [p.filter(ImageFilter.GaussianBlur(1.5)) for p in inks.split()])
+    v2, v4 = profiles["cmyk_v2_lut8"], profiles["cmyk_v4"]
+    adobe = jpeg_of(soft, icc_profile=v2)
+    files = {
+        "adobe.jpg": (adobe, v2),
+        "adobe_progressive.jpg": (jpeg_of(soft, icc_profile=v4, progressive=True), v4),
+        "ycck.jpg": (ycck_jpeg(soft, icc_profile=v4), v4),
+        "ycck_progressive.jpg": (ycck_jpeg(soft, icc_profile=v2, progressive=True), v2),
+        "no_profile.jpg": (without(adobe, APP2), None),
+        "no_marker.jpg": (without(adobe, APP2, APP14), None),
+    }
+    for name, (data, profile) in files.items():
+        # Pillow takes CMYK as inverted with an Adobe marker or without.
+        decoded = Image.open(io.BytesIO(data))
+        decoded.load()
+        write(os.path.join(out, name), data)
+        write(os.path.join(out, name + ".cmyk.raw"), decoded.tobytes())
+        converted = to_srgb(decoded, profile).tobytes() if profile else by_formula(decoded)
+        write(os.path.join(out, name + ".srgb.raw"), converted)
+    inks.save(os.path.join(out, "lzw.tif"), compression="tiff_lzw", tiffinfo={317: 2},
+              icc_profile=profiles["cmyk_v2"])
+    write(os.path.join(out, "lzw.tif.srgb.raw"), to_srgb(inks, profiles["cmyk_v2"]).tobytes())
+    write(os.path.join(out, "sixteen.tif"), tiff16(inks))
+    write(os.path.join(out, "sixteen.tif.srgb.raw"), by_formula(inks))
+
+
 def write(path, data):
     with open(path, "wb") as f:
         f.write(data)
@@ -253,14 +352,17 @@ def main():
     os.makedirs(out, exist_ok=True)
     inks, lights = cmyk_card(96), icc.card(96, 64)
     write(os.path.join(out, "cmyk.raw"), inks.tobytes())
+    profiles = {}
     for name, (version, space, pcs, lut) in PROFILES.items():
         profile = lut_profile(name + " (test)", version, space, pcs, lut())
+        profiles[name] = profile
         write(os.path.join(out, name + ".icc"), profile)
         image = inks if space == b"CMYK" else lights
         if image is lights:
             image.save(os.path.join(out, name + ".png"), icc_profile=profile)
         write(os.path.join(out, name + ".srgb.raw"), to_srgb(image, profile).tobytes())
         print(name, len(profile), "bytes")
+    cmyk_files(os.path.join(os.path.dirname(os.path.normpath(out)), "cmyk"), inks, profiles)
     return 0
 
 

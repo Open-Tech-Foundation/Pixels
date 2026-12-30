@@ -3,9 +3,12 @@
 //! Baseline JPEG — 8-bit samples, sequential DCT, Huffman coding — is decoded
 //! and encoded. Progressive JPEG is decoded too (ADR-0018): its scans fill a
 //! coefficient buffer that is then turned into pixels by the same path.
-//! Arithmetic coding, lossless, 12-bit and CMYK report
-//! [`PixelsError::Unsupported`]. [`read_header`] still describes a CMYK or
-//! YCCK JPEG, for a container that embeds it unchanged.
+//! CMYK and YCCK come out as [`PixelFormat::Cmyk8`], 255 being full ink, for
+//! an ICC conversion to follow. Arithmetic coding, lossless and 12-bit report
+//! [`PixelsError::Unsupported`]. [`read_header`] describes any JPEG for a
+//! container that embeds it unchanged.
+//!
+//! [`PixelFormat::Cmyk8`]: otf_pixels_core::PixelFormat::Cmyk8
 //!
 //! [`PixelsError::Unsupported`]: otf_pixels_core::PixelsError::Unsupported
 //!

@@ -153,8 +153,8 @@ pub use otf_pixels_core::{
     evaluate as evaluate_reference,
 };
 pub use otf_pixels_ops::{
-    Affine, AffineOptions, Blend, Composite, Conversion, ConvertFormat, Convolve, Crop,
-    EnsureAlpha, Extend, ExtendWith, ExtractChannel, Filter, Fit, Flatten, Flip, Flop, Gamma,
+    Affine, AffineOptions, Blend, CmykConversion, Composite, Conversion, ConvertFormat, Convolve,
+    Crop, EnsureAlpha, Extend, ExtendWith, ExtractChannel, Filter, Fit, Flatten, Flip, Flop, Gamma,
     GaussianBlur, Greyscale, Interpolator, Kernel, Linear, Modulate, Negate, Placement, Position,
     Quarter, Recomb, Resize, ResizeOptions, Rotate, RotateArbitrary, RotateOptions, Threshold,
     Tint, ToSrgb, Trim, Unconvertible,
@@ -207,6 +207,12 @@ pub struct OpenOptions {
     /// the profile attached ([`Image::icc_profile`]) and written into the
     /// output, and [`Image::to_srgb`] converts later. A profile this cannot
     /// convert is kept either way.
+    ///
+    /// CMYK files (JPEG, TIFF) are converted on or off, as no op works on
+    /// inks: through their profile, or without one by a formula that assumes
+    /// what the inks look like. [`SourceMetadata::cmyk_conversion`] says
+    /// which. A CMYK profile that is damaged, or whose table is too large,
+    /// fails the open: there would be no telling that the colours are wrong.
     pub to_srgb: bool,
     /// Process every frame of an animated GIF, WebP or JPEG XL rather than
     /// the first (sharp's `animated`, ADR-0020).
@@ -778,6 +784,13 @@ impl Image {
             decoder
         };
         let encoding = decoder.colour_encoding();
+        // Ink amounts are converted whatever the options say, as no op
+        // takes them.
+        let cmyk = if stored.pixel.layout() == ChannelLayout::Cmyk {
+            Some(ToSrgb::for_cmyk(icc.as_deref())?)
+        } else {
+            None
+        };
         let mut source = SourceMetadata::new(
             format,
             stored,
@@ -790,7 +803,12 @@ impl Image {
             info,
         );
         source.colour_encoding = encoding;
-        source.colour_space = colour_space_of(icc.as_deref(), encoding.as_ref());
+        source.colour_space = if cmyk.is_some() {
+            ColourSpace::Cmyk
+        } else {
+            colour_space_of(icc.as_deref(), encoding.as_ref())
+        };
+        source.cmyk_conversion = cmyk.as_ref().map(|&(_, how)| how);
         let mut image = Self::from_decoder(decoder, format).with_icc_profile(icc);
         image.encoding = encoding;
         if count > 1 {
@@ -819,7 +837,9 @@ impl Image {
         image.exif = exif.map(Arc::from);
         image.xmp = xmp;
         image.source = Some(Arc::new(source));
-        if options.to_srgb {
+        if let Some((op, _)) = cmyk {
+            image = image.apply(Arc::new(op)).with_icc_profile(None);
+        } else if options.to_srgb {
             image = image.to_srgb();
         }
         Ok(if options.auto_orient {
@@ -1668,8 +1688,23 @@ impl Image {
     /// other profile (damaged, with a table over 4 194 304 values, or one
     /// that does not match the pixels) is kept, unconverted, so the output
     /// still carries it.
+    ///
+    /// CMYK pixels, which only a raw image or a decoder of your own can
+    /// still have here, always convert, and a CMYK profile that cannot be
+    /// used is an error, as in [`ToSrgb::for_cmyk`].
+    ///
+    /// [`ToSrgb::for_cmyk`]: otf_pixels_ops::ToSrgb::for_cmyk
     #[must_use]
     pub fn to_srgb(self) -> Self {
+        if self
+            .descriptor()
+            .is_ok_and(|d| d.pixel.layout() == ChannelLayout::Cmyk)
+        {
+            return match ToSrgb::for_cmyk(self.icc.as_deref()) {
+                Ok((op, _)) => self.apply(Arc::new(op)).with_icc_profile(None),
+                Err(error) => Self::failed(error),
+            };
+        }
         let Some(profile) = self.icc.clone() else {
             return self.encoding_to_srgb();
         };
@@ -2078,11 +2113,17 @@ impl Image {
     /// sRGB. Opening converts to sRGB by default
     /// ([`OpenOptions::to_srgb`]), so this is [`ColourSpace::Srgb`] unless
     /// that was turned off or the source could not be converted (an HDR
-    /// curve, a LUT-based profile), when it names what the pixels hold, or
+    /// curve, a damaged profile), when it names what the pixels hold, or
     /// [`ColourSpace::Other`]. [`SourceMetadata::colour_space`] gives the
     /// file's, before conversion.
     #[must_use]
     pub fn colour_space(&self) -> ColourSpace {
+        if self
+            .descriptor()
+            .is_ok_and(|d| d.pixel.layout() == ChannelLayout::Cmyk)
+        {
+            return ColourSpace::Cmyk;
+        }
         colour_space_of(self.icc.as_deref(), self.encoding.as_ref())
     }
 

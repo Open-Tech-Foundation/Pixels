@@ -59,6 +59,8 @@ pub enum Photometric {
     Rgb,
     /// Palette indices, resolved through the colour map.
     Palette,
+    /// Ink amounts, zero being none: CMYK.
+    Separated,
 }
 
 impl Photometric {
@@ -66,13 +68,14 @@ impl Photometric {
     ///
     /// # Errors
     ///
-    /// Returns [`PixelsError::Unsupported`] for CMYK, YCbCr and the rest.
+    /// Returns [`PixelsError::Unsupported`] for YCbCr, Lab and the rest.
     pub fn from_tag(value: u32) -> Result<Self> {
         match value {
             0 => Ok(Self::WhiteIsZero),
             1 => Ok(Self::BlackIsZero),
             2 => Ok(Self::Rgb),
             3 => Ok(Self::Palette),
+            5 => Ok(Self::Separated),
             other => Err(PixelsError::unsupported(format!(
                 "TIFF photometric interpretation {other} is not implemented"
             ))),
@@ -172,6 +175,12 @@ impl TiffImage {
 
         let photometric =
             Photometric::from_tag(directory.require(tag::PHOTOMETRIC, "Photometric")?)?;
+        // InkSet: 1, the default, is CMYK; 2 is inks the file only names.
+        if photometric == Photometric::Separated && directory.value_or(tag::INK_SET, 1) != 1 {
+            return Err(PixelsError::unsupported(
+                "TIFF separations of inks other than CMYK are not implemented",
+            ));
+        }
         let compression = Compression::from_tag(directory.value_or(tag::COMPRESSION, 1))?;
 
         // Planar (channel-separated) storage is legal but rare, and it changes
@@ -490,6 +499,8 @@ fn output_format(photometric: Photometric, bits: u32, samples: u32) -> Result<Pi
         (Photometric::Rgb, 8, 4) => PixelFormat::Rgba8,
         (Photometric::Rgb, 16, 3) => PixelFormat::Rgb16,
         (Photometric::Rgb, 16, 4) => PixelFormat::Rgba16,
+        (Photometric::Separated, 8, 4) => PixelFormat::Cmyk8,
+        (Photometric::Separated, 16, 4) => PixelFormat::Cmyk16,
         _ => {
             return Err(PixelsError::unsupported(format!(
                 "TIFF {photometric:?} with {samples} channels at {bits} bits is not implemented"
@@ -592,11 +603,11 @@ mod tests {
 
     #[test]
     fn unsupported_compression_and_photometrics_are_reported() {
-        // CCITT fax and CMYK are unsupported *layouts*, not exotic tags: the
+        // CCITT fax and YCbCr are unsupported *layouts*, not exotic tags: the
         // pixels cannot be produced without them, so they are errors.
         assert!(Compression::from_tag(3).is_err(), "CCITT G3");
         assert!(Compression::from_tag(7).is_err(), "new-style JPEG");
-        assert!(Photometric::from_tag(5).is_err(), "CMYK");
+        assert!(Photometric::from_tag(8).is_err(), "CIELAB");
         assert!(Photometric::from_tag(6).is_err(), "YCbCr");
 
         assert_eq!(Compression::from_tag(1).unwrap(), Compression::None);
@@ -632,6 +643,18 @@ mod tests {
             output_format(Photometric::Palette, 8, 1).unwrap(),
             PixelFormat::Rgb8,
             "palette resolves to colour"
+        );
+        assert_eq!(
+            output_format(Photometric::Separated, 8, 4).unwrap(),
+            PixelFormat::Cmyk8
+        );
+        assert_eq!(
+            output_format(Photometric::Separated, 16, 4).unwrap(),
+            PixelFormat::Cmyk16
+        );
+        assert!(
+            output_format(Photometric::Separated, 8, 5).is_err(),
+            "a spot colour or alpha beside CMYK"
         );
         assert!(
             output_format(Photometric::Rgb, 8, 5).is_err(),

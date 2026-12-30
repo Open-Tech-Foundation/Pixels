@@ -25,7 +25,8 @@
 
 use crate::entropy::Reader;
 use crate::format::{
-    AdobeTransform, Frame, IccChunks, Scan, ZIGZAG, adobe_transform, exif_orientation, marker,
+    AdobeTransform, Frame, IccChunks, Scan, ZIGZAG, adobe_transform, adobe_ycck, exif_orientation,
+    marker,
 };
 use crate::huffman::HuffmanTable;
 use crate::idct::{self, Scale};
@@ -103,6 +104,11 @@ enum Colour {
     YCbCr,
     /// Three components already in RGB order.
     Rgb,
+    /// Four components, inverted ink amounts.
+    Cmyk,
+    /// Four components, the first three being CMY's YCbCr and the fourth
+    /// inverted black.
+    Ycck,
 }
 
 /// One component's plane for the MCU row currently being decoded.
@@ -365,6 +371,7 @@ impl<S: Source> Engine<S> {
         let mut comments = Vec::new();
         let mut icc = IccChunks::default();
         let mut adobe = None;
+        let mut ycck = None;
         let mut frame: Option<Frame> = None;
 
         let first = reader.next_marker()?;
@@ -445,6 +452,7 @@ impl<S: Source> Engine<S> {
                 marker::APP14 => {
                     let payload = reader.read_segment()?;
                     adobe = adobe_transform(&payload).or(adobe);
+                    ycck = adobe_ycck(&payload).or(ycck);
                 }
                 marker::SOS => {
                     let Some(ref frame) = frame else {
@@ -490,10 +498,11 @@ impl<S: Source> Engine<S> {
         info.bits_per_sample = Some(frame.precision);
         info.chroma_subsampling = chroma_name(&frame);
         info.comments = comments;
-        let colour = colour_model(&frame, adobe)?;
+        let colour = colour_model(&frame, adobe, ycck == Some(true))?;
         let pixel = match colour {
             Colour::Grayscale => PixelFormat::Gray8,
             Colour::YCbCr | Colour::Rgb => PixelFormat::Rgb8,
+            Colour::Cmyk | Colour::Ycck => PixelFormat::Cmyk8,
         };
         // The frame's own size drives the MCU grid — that is a property of the
         // encoded data, not of how much of it we intend to produce — while the
@@ -983,6 +992,23 @@ impl<S: Source> Engine<S> {
                         pixel.copy_from_slice(&ycbcr_to_rgb([y, cb, cr]));
                     }
                 }
+                Colour::Cmyk | Colour::Ycck => {
+                    let [a, b, c, black] =
+                        [0, 1, 2, 3].map(|i| self.expanded.get(i).map_or(&[][..], Vec::as_slice));
+                    let ycck = self.colour == Colour::Ycck;
+                    let stored = a.iter().zip(b).zip(c).zip(black);
+                    for (pixel, (((&a, &b), &c), &k)) in out.chunks_exact_mut(4).zip(stored) {
+                        // Undoing the transform gives RGB, which YCCK defines
+                        // as inverted CMY; the CMY being itself inverted, the
+                        // two cancel out.
+                        let [c, m, y] = if ycck {
+                            ycbcr_to_rgb([a, b, c])
+                        } else {
+                            [255 - a, 255 - b, 255 - c]
+                        };
+                        pixel.copy_from_slice(&[c, m, y, 255 - k]);
+                    }
+                }
             }
         }
     }
@@ -1133,8 +1159,13 @@ pub(crate) fn ycbcr_to_rgb([y, cb, cr]: [u8; 3]) -> [u8; 3] {
     ]
 }
 
-/// Decide what the frame's components mean.
-fn colour_model(frame: &Frame, adobe: Option<AdobeTransform>) -> Result<Colour> {
+/// Decide what the frame's components mean. `ycck` is whether an Adobe marker
+/// says four components are YCCK.
+///
+/// Four components are taken as inverted, 255 being no ink, with an Adobe
+/// marker or without: Adobe's applications write them so, and libvips and
+/// Chrome read every CMYK JPEG so (ADR-0025).
+fn colour_model(frame: &Frame, adobe: Option<AdobeTransform>, ycck: bool) -> Result<Colour> {
     match frame.components.len() {
         1 => Ok(Colour::Grayscale),
         3 => {
@@ -1147,11 +1178,10 @@ fn colour_model(frame: &Frame, adobe: Option<AdobeTransform>) -> Result<Colour> 
                 Colour::YCbCr
             })
         }
-        // CMYK and YCCK need an ink model and usually an ICC profile to look
-        // right; v1 is sRGB-assumed (SPEC §Pixel formats), so guessing here
-        // would produce confidently wrong colour.
+        4 if ycck => Ok(Colour::Ycck),
+        4 => Ok(Colour::Cmyk),
         count => Err(PixelsError::unsupported(format!(
-            "jpeg: {count}-component images (CMYK/YCCK)"
+            "jpeg: {count}-component images"
         ))),
     }
 }

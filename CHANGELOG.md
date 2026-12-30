@@ -19,10 +19,19 @@ versioning: [SemVer](https://semver.org/).
   is checked before anything is allocated. `PixelsError` converts from
   `Unconvertible`.
 - An `icc` fuzz target.
+- CMYK and YCCK JPEGs, baseline and progressive, and 8- and 16-bit CMYK TIFFs
+  open, as sRGB (ADR-0025). They are converted through their CMYK profile.
+  Without one the colours are assumed, by the formula Chrome uses, and
+  `SourceMetadata::cmyk_conversion` says which it was. A damaged CMYK profile
+  is `Malformed`, and an oversized one `LimitExceeded`.
+- `ToSrgb::for_cmyk`, `CmykConversion` and `ColourSpace::Cmyk`.
 
 ### Changed
 - **Breaking**: `ChannelLayout` has a new variant, `Cmyk`, so an exhaustive
-  `match` on it needs an arm for it. `ColorModel` has one too.
+  `match` on it needs an arm for it. `ColorModel` has one too. So does the
+  TIFF codec's `Photometric`, `Separated`.
+- `read_jpeg_header` calls a four-component JPEG whose Adobe marker has a
+  transform other than 0 and 2 YCCK, as libjpeg does, not CMYK.
 - PNG image data is inflated one scanline at a time into a buffer of exactly
   its size (otf-compress 0.4's `decode_into`), so a zlib bomb stops at the
   row being read; before, a 64 KiB read could expand to as much as the whole

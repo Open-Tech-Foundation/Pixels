@@ -108,12 +108,12 @@ PDF, Typeset) do. Every codec is on by default; for a smaller build, use
 | Format | Decode | Encode |
 | --- | --- | --- |
 | **PNG** | All bit depths, palettes, transparency, interlaced | 8/16-bit, every filter |
-| **JPEG** | Baseline and progressive, scaled (1/2, 1/4, 1/8) | Baseline or progressive (per-scan optimized tables), chroma subsampling |
+| **JPEG** | Baseline and progressive, scaled (1/2, 1/4, 1/8); CMYK and YCCK, converted to sRGB | Baseline or progressive (per-scan optimized tables), chroma subsampling |
 | **WebP** | Lossy, lossless, alpha; every frame of animations, as libwebp composites them | Lossy (default) or lossless; animations |
 | **AVIF** | Still images, 8/10/12-bit | Lossy, 8-bit |
 | **JPEG XL** | Every coding tool, lossy and lossless, JPEG recompression; every frame of animations | Lossy (VarDCT, XYB) or lossless; alpha lossless for now; animations |
 | **GIF** | Every frame, interlace, disposal | Quantized palette; animations, each frame only what changed |
-| **TIFF** | Baseline 6.0, strips and tiles, LZW/Deflate/PackBits; any page of a multi-page file | Strips or tiles, Deflate |
+| **TIFF** | Baseline 6.0, strips and tiles, LZW/Deflate/PackBits; CMYK, converted to sRGB; any page of a multi-page file | Strips or tiles, Deflate |
 | **Raw** | Caller-described pixels | Packed pixels |
 
 The format is identified from the file's first bytes, never from its name.

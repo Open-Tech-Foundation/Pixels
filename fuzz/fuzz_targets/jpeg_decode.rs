@@ -28,6 +28,7 @@ const FILES: &[&[u8]] = &[
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/progressive420.jpg"),
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/gradient422-progressive.jpg"),
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/cmyk-adobe.jpg"),
+    include_bytes!("../../crates/otf-pixels/tests/fixtures/cmyk/ycck_progressive.jpg"),
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/restart420.jpg"),
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/restart420-progressive.jpg"),
     include_bytes!("../../crates/otf-pixels-codec-jpeg/tests/fixtures/blocks420.jpg"),

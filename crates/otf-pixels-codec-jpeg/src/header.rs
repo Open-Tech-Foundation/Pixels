@@ -1,14 +1,12 @@
 //! A JPEG's header, read without decoding a pixel: what a container that
 //! embeds JPEG data unchanged (PDF's `DCTDecode`) needs to describe it.
 //!
-//! This reads CMYK and YCCK frames, which [`JpegDecoder`] refuses: the
-//! bytes need no colour model to be passed through.
-//!
-//! [`JpegDecoder`]: crate::JpegDecoder
+//! The bytes need no colour model to be passed through, so a CMYK or YCCK
+//! frame is described as it is stored.
 
 use otf_pixels_core::{PixelsError, Result};
 
-use crate::format::{AdobeTransform, Frame, adobe_transform, marker};
+use crate::format::{AdobeTransform, Frame, adobe_transform, adobe_ycck, marker};
 
 /// What a JPEG's components hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +23,8 @@ pub enum JpegColour {
     Cmyk,
     /// Four components, the first three YCbCr-transformed (Adobe transform
     /// 2). A PDF reader undoes the transform itself, so it is `DeviceCMYK`
-    /// there.
+    /// there. A transform other than 0 and 2 counts as this too, as in
+    /// libjpeg.
     Ycck,
 }
 
@@ -58,6 +57,9 @@ impl JpegHeader {
     /// and pdf.js among them, take an Adobe marker on a four-component
     /// frame to mean this, so a PDF embedding the data needs
     /// `/Decode [1 0 1 0 1 0 1 0]`.
+    ///
+    /// This is about embedding. Decoding takes four components as inverted
+    /// without the marker too, as browsers and libvips do (ADR-0025).
     #[must_use]
     pub const fn inverted(&self) -> bool {
         self.components == 4 && self.adobe_marker
@@ -81,6 +83,7 @@ pub fn read_header(bytes: &[u8]) -> Result<JpegHeader> {
     let mut frame: Option<(Frame, bool)> = None;
     let mut adobe_marker = false;
     let mut transform = None;
+    let mut ycck = false;
     loop {
         // A marker is 0xFF, any fill 0xFF bytes, then its code.
         if bytes.get(at) != Some(&0xFF) {
@@ -125,6 +128,7 @@ pub fn read_header(bytes: &[u8]) -> Result<JpegHeader> {
             marker::APP14 if payload.starts_with(b"Adobe") => {
                 adobe_marker = true;
                 transform = adobe_transform(payload);
+                ycck = adobe_ycck(payload) == Some(true);
             }
             marker::SOS => break,
             _ => {}
@@ -142,7 +146,7 @@ pub fn read_header(bytes: &[u8]) -> Result<JpegHeader> {
             JpegColour::Rgb
         }
         3 => JpegColour::YCbCr,
-        4 if transform == Some(AdobeTransform::YCck) => JpegColour::Ycck,
+        4 if ycck => JpegColour::Ycck,
         4 => JpegColour::Cmyk,
         count => {
             return Err(PixelsError::unsupported(format!(
@@ -225,6 +229,7 @@ mod tests {
     fn an_unknown_adobe_transform_still_marks_inversion() {
         let header = read_header(&stream(0xC0, &[1, 2, 3, 4], Some(9))).unwrap();
         assert!(header.adobe_marker && header.adobe_transform.is_none());
+        assert_eq!(header.colour, JpegColour::Ycck, "as libjpeg reads it");
         assert!(header.inverted());
     }
 
