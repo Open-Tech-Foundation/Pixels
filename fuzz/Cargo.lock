@@ -137,6 +137,7 @@ dependencies = [
  "otf-pixels-codec-png",
  "otf-pixels-codec-webp",
  "otf-pixels-core",
+ "otf-pixels-ops",
 ]
 
 [[package]]

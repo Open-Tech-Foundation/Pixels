@@ -492,6 +492,9 @@ impl Draw {
         let layout = match input.layout() {
             ChannelLayout::Gray | ChannelLayout::Rgb => ChannelLayout::Rgb,
             ChannelLayout::GrayAlpha | ChannelLayout::Rgba => ChannelLayout::Rgba,
+            ChannelLayout::Cmyk => {
+                return Err(PixelsError::unsupported("`draw` cannot draw over CMYK"));
+            }
         };
         PixelFormat::from_parts(layout, input.sample_kind()).ok_or_else(|| {
             PixelsError::unsupported(format!("`draw` cannot draw over {input} pixels"))
@@ -746,7 +749,8 @@ fn read(bytes: &[u8], format: PixelFormat) -> [f32; 4] {
             [v, v, v, sample(1)]
         }
         ChannelLayout::Rgb => [sample(0), sample(1), sample(2), 1.0],
-        ChannelLayout::Rgba => [sample(0), sample(1), sample(2), sample(3)],
+        // `output_format` refuses CMYK before any pixel is read.
+        ChannelLayout::Rgba | ChannelLayout::Cmyk => [sample(0), sample(1), sample(2), sample(3)],
     }
 }
 

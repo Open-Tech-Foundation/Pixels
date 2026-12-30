@@ -515,6 +515,8 @@ pub(crate) fn background_pixel(format: PixelFormat, rgba: [u8; 4]) -> Vec<u8> {
         ChannelLayout::GrayAlpha => vec![luma, a],
         ChannelLayout::Rgb => vec![r, g, b],
         ChannelLayout::Rgba => vec![r, g, b, a],
+        // No op works on CMYK (`Op::accepts_cmyk`).
+        ChannelLayout::Cmyk => vec![0; 4],
     };
     match format.sample_kind() {
         SampleKind::U8 => samples,

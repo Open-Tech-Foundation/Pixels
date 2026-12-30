@@ -116,6 +116,18 @@ pub trait Op: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Whether this op takes CMYK pixels.
+    ///
+    /// Ops work on light, not ink, so by default they do not, and the graph
+    /// refuses to give them any ([`PixelsError::Unsupported`]): brightening
+    /// ink amounts, or blending them, would be quietly wrong. The conversion
+    /// to sRGB is what says yes.
+    ///
+    /// [`PixelsError::Unsupported`]: crate::PixelsError::Unsupported
+    fn accepts_cmyk(&self) -> bool {
+        false
+    }
+
     /// The input regions needed to produce `output`.
     ///
     /// This is the inverse mapping that demand propagation walks backwards

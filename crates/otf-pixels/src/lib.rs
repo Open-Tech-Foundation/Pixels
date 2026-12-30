@@ -1661,11 +1661,13 @@ impl Image {
     /// drop the profile.
     ///
     /// [`Image::open`] already does this unless told not to
-    /// ([`OpenOptions::to_srgb`]). Matrix/TRC RGB and grey profiles convert,
-    /// relative colorimetric with out-of-gamut colours clipped, as lcms2
-    /// does; a profile that is sRGB in all but name is just dropped. Any
-    /// other profile (LUT-based, CMYK, one that does not match the pixels)
-    /// is kept, unconverted, so the output still carries it.
+    /// ([`OpenOptions::to_srgb`]). Matrix/TRC RGB and grey profiles convert
+    /// relative colorimetric, and ones with a perceptual lookup table
+    /// (`A2B0`) through that, as lcms2 does, with out-of-gamut colours
+    /// clipped; a profile that is sRGB in all but name is just dropped. Any
+    /// other profile (damaged, with a table over 4 194 304 values, or one
+    /// that does not match the pixels) is kept, unconverted, so the output
+    /// still carries it.
     #[must_use]
     pub fn to_srgb(self) -> Self {
         let Some(profile) = self.icc.clone() else {

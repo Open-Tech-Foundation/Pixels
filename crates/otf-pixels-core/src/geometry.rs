@@ -1,6 +1,6 @@
 //! Regions, image descriptors, and the safety limits checked against them.
 
-use crate::{ColorModel, Limit, PixelFormat, PixelsError, Result};
+use crate::{ChannelLayout, ColorModel, Limit, PixelFormat, PixelsError, Result};
 use core::fmt;
 
 /// An axis-aligned rectangle of pixels, in image coordinates.
@@ -324,7 +324,10 @@ impl ImageDescriptor {
             width,
             height,
             pixel,
-            color: ColorModel::Srgb,
+            color: match pixel.layout() {
+                ChannelLayout::Cmyk => ColorModel::Cmyk,
+                _ => ColorModel::Srgb,
+            },
         })
     }
 

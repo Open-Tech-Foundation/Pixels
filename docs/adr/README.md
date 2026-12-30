@@ -35,6 +35,7 @@ than silent divergence — this replaces the previous DECISIONS.md practice.
 | [0021](0021-cooperative-cancellation.md) | Cooperative cancellation through one `Cancel` | Accepted |
 | [0022](0022-use-otf-compress.md) | Use `otf-compress` instead of `otf-pixels-compress` | Accepted |
 | [0023](0023-png-filter-choice-by-level.md) | PNG filters are tried on sampled rows at fast levels | Accepted |
+| [0024](0024-lut-icc-profiles.md) | LUT-based ICC profiles, and CMYK as something to convert from | Accepted |
 
 Deferred (no ADR yet, decide when reached): tile cache eviction policy
 details, fusion pass design, error taxonomy granularity.

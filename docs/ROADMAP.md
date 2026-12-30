@@ -85,8 +85,8 @@ Ordered by expected value, each gated on its own ADR before work starts:
 1. **GPU backend** — wgpu compute, opt-in per pipeline (ADR-0007).
 2. **Op fusion** — merge adjacent pointwise ops into one kernel pass.
 3. **ICC color management** — profiles are preserved and matrix/TRC ones
-   converted to sRGB (ADR-0015), as are CICP-tagged AVIF, PNG and JPEG XL
-   images; LUT-based and CMYK profiles (so CMYK JPEG pixels), HDR
+   (ADR-0015) and table-based ones (ADR-0024) converted to sRGB, as are
+   CICP-tagged AVIF, PNG and JPEG XL images; HDR
    (PQ/HLG) tone mapping, other rendering intents, non-sRGB targets and
    float wide-gamut input remain.
 4. ~~**Progressive JPEG encode; WebP from scratch**~~ — both done: WebP

@@ -154,6 +154,9 @@ impl JxlEncoder {}
 /// The header's view of `format`.
 fn info_of(descriptor: &ImageDescriptor) -> Result<ImageInfo> {
     let format = descriptor.pixel;
+    if format.layout() == ChannelLayout::Cmyk {
+        return Err(PixelsError::unsupported("encoding CMYK as JPEG XL"));
+    }
     let bit_depth = match format.sample_kind() {
         SampleKind::U8 => 8,
         SampleKind::U16 => 16,

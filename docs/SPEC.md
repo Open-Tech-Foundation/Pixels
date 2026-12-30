@@ -120,14 +120,20 @@ implementation detail and may change without notice.
 
 v1 supports: `Gray8`, `Gray16`, `GrayA8`, `Rgb8`, `Rgba8`, `Rgb16`,
 `Rgba16`, `RgbF32`, `RgbaF32` (f32 used internally for filter math).
+`Cmyk8` and `Cmyk16` (full scale is full ink) exist only to be converted to
+sRGB: no other op takes them and no encoder writes them (ADR-0024).
 Color space: pixels without a profile are sRGB. An embedded ICC profile is
 read from PNG (`iCCP`), JPEG (`APP2`), WebP (`ICCP`), TIFF (tag 34675) and
 AVIF (`colr`), carried through the pipeline (`Image::icc_profile`), and
 written into any output format with a place for one; GIF and raw drop it.
 Opening converts matrix/TRC RGB and grey profiles to sRGB (relative
 colorimetric, clipped, within one step of lcms2) and drops the profile
-(`OpenOptions::to_srgb`, default on; ADR-0015). Other profiles are kept
-unconverted. A colour space stated without a profile, AVIF's CICP code
+(`OpenOptions::to_srgb`, default on; ADR-0015). RGB and CMYK profiles with
+an `A2B0` table (`lut8`, `lut16`, `mAB`, `mBA`; XYZ or Lab) convert through
+it, perceptual, tetrahedrally interpolated, without black point compensation
+and also within one step of lcms2 (ADR-0024). A table may hold 4 194 304
+values; a larger one is refused before it is allocated. Other profiles, and
+ones that are damaged or too large, are kept unconverted. A colour space stated without a profile, AVIF's CICP code
 points (`nclx`, else the AV1 sequence header) and JPEG XL's colour
 encoding, converts the same way (`Image::to_srgb` uses it when no profile
 is set): any RGB primaries with sRGB, linear, gamma or BT.709 curves. HDR

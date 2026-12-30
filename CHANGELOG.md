@@ -6,7 +6,23 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- LUT-based ICC profiles convert to sRGB (ADR-0024): `lut8`, `lut16`, `mAB`
+  and `mBA` tables of 3 or 4 channels, to XYZ or Lab, through the perceptual
+  table (`A2B0`) with tetrahedral interpolation. Within 1 of 255 of lcms2. An
+  RGB image with such a profile is now converted on opening, where before it
+  was left as stored with the profile attached.
+- `PixelFormat::Cmyk8` and `Cmyk16`, which `ToSrgb` converts to `Rgb8` and
+  `Rgb16` through a CMYK profile. No other op takes them
+  (`Op::accepts_cmyk`).
+- `Limit::IccClut`: a profile's lookup table may hold 4 194 304 values, which
+  is checked before anything is allocated. `PixelsError` converts from
+  `Unconvertible`.
+- An `icc` fuzz target.
+
 ### Changed
+- **Breaking**: `ChannelLayout` has a new variant, `Cmyk`, so an exhaustive
+  `match` on it needs an arm for it. `ColorModel` has one too.
 - PNG image data is inflated one scanline at a time into a buffer of exactly
   its size (otf-compress 0.4's `decode_into`), so a zlib bomb stops at the
   row being read; before, a 64 KiB read could expand to as much as the whole

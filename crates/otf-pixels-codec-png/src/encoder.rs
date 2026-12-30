@@ -335,7 +335,10 @@ fn append_8_bit(row: &[u8], format: PixelFormat, out: &mut Vec<u8>) {
                 out.extend_from_slice(&[g, g, g, sample(pixel, 1)]);
             }
             ChannelLayout::Rgb => out.extend((0..3).map(|i| sample(pixel, i))),
-            ChannelLayout::Rgba => out.extend((0..4).map(|i| sample(pixel, i))),
+            // PNG has no CMYK, and the header is refused before any row.
+            ChannelLayout::Rgba | ChannelLayout::Cmyk => {
+                out.extend((0..4).map(|i| sample(pixel, i)));
+            }
         }
     }
 }
